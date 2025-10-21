@@ -2,7 +2,9 @@
 
 *.class
 *.pdf
+MWProject.iml
 
+.idea/
 awscli/
 tweets.dump
 What_is_Docker.mp4
