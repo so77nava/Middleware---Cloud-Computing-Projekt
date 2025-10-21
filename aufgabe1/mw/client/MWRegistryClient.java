@@ -1,5 +1,6 @@
 package mw.client;
 
+import org.glassfish.jersey.*;
 
 public class MWRegistryClient extends MWShell {
 

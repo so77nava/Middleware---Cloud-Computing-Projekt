@@ -2,6 +2,7 @@
 *.iml
 *.class
 *.pdf
+MWProject.iml
 
 .idea/
 awscli/
