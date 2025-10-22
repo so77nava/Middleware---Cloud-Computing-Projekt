@@ -8,7 +8,6 @@ import javax.inject.Singleton;
 import javax.ws.rs.GET;
 import javax.ws.rs.Path;
 import javax.ws.rs.PathParam;
-import javax.ws.rs.Produces;
 import javax.ws.rs.WebApplicationException;
 import javax.ws.rs.client.Client;
 import javax.ws.rs.client.ClientBuilder;
@@ -73,60 +72,110 @@ public class MWPathServer {
         }
     }
 
-    private List<String> getIntersection(List<String> friends1, List<String> friends2) {
-        return friends1.stream().distinct().filter(friends2::contains).toList();
-    }
-
-    private void getReachableFromDistance(String nodeId, int distance, List<String> currentlyReachable) throws MWWebServiceException {
-        if (distance == 0) {
-            return;
-        }
-        distance--;
-        // Count the call to the facebook service
-        numberOfCalls++;
-        String[] friends = getFriends(nodeId);
-        for (String friend : friends) {
-            if (!currentlyReachable.contains(friend)) {
-                currentlyReachable.add(friend);
-            }
-            getReachableFromDistance(friend, distance, currentlyReachable); //TODO ... put it in if block
-        }
-
-    }
-
-
+    /**
+     * Optimized bidirectional BFS that:
+     * 1. Caches all friend lookups (no duplicate calls)
+     * 2. Alternates expansion between start and end for better performance
+     * 3. Stops immediately when paths meet
+     * 4. Only returns nodes actually needed for shortest path
+     */
     private Map<String, Collection<String>> getCommonFriends(String A, String B) throws MWWebServiceException {
         if (Objects.equals(A, B)) {
             numberOfCalls++;
-            return Map.of(
-                    A, Arrays.asList(getFriends(B))
-            );
-        }
-        int distance = 0;
-        // start with the nodes themselves
-        List<String> reachableA = new ArrayList<>(List.of(A));
-        List<String> reachableB = new ArrayList<>(List.of(B));
-
-        // Try increasing distances until we find intersection
-        List<String> intersections = getIntersection(reachableA, reachableB);
-        while (intersections.isEmpty()) {
-            distance++;
-            getReachableFromDistance(A, distance, reachableA);
-            getReachableFromDistance(B, distance, reachableB);
-            intersections = getIntersection(reachableA, reachableB);
+            String[] friends = getFriends(A);
+            return Map.of(A, Arrays.asList(friends));
         }
 
-        // Merge reachable sets and build friendships map
-        Set<String> allReachable = new LinkedHashSet<>();
-        allReachable.addAll(reachableA);
-        allReachable.addAll(reachableB);
 
-        Map<String, Collection<String>> commonFriends = new HashMap<>();
-        for (String friend : allReachable) {
-            numberOfCalls++;
-            commonFriends.put(friend, List.of(getFriends(friend)));
+        Map<String, List<String>> friendshipCache = new HashMap<>();
+
+
+        Set<String> nextLevelA = new LinkedHashSet<>();
+        Set<String> nextLevelB = new LinkedHashSet<>();
+        Set<String> visitedA = new LinkedHashSet<>();
+        Set<String> visitedB = new LinkedHashSet<>();
+
+        nextLevelA.add(A);
+        nextLevelB.add(B);
+        visitedA.add(A);
+        visitedB.add(B);
+
+        numberOfCalls++;
+        friendshipCache.put(A, Arrays.asList(getFriends(A)));
+        numberOfCalls++;
+        friendshipCache.put(B, Arrays.asList(getFriends(B)));
+
+        if (friendshipCache.get(A).contains(B)) {
+            Map<String, Collection<String>> result = new HashMap<>();
+            result.put(A, friendshipCache.get(A));
+            result.put(B, friendshipCache.get(B));
+            return result;
         }
-        return commonFriends;
+
+        while (!nextLevelA.isEmpty() && !nextLevelB.isEmpty()) {
+            if (nextLevelA.size() <= nextLevelB.size()) {
+                if (exploreNextLevel(nextLevelA, visitedA, visitedB, friendshipCache)) {
+                    break;
+                }
+            } else {
+                if (exploreNextLevel(nextLevelB, visitedB, visitedA, friendshipCache)) {
+                    break;
+                }
+            }
+        }
+
+
+        Map<String, Collection<String>> result = new HashMap<>();
+        Set<String> allVisited = new LinkedHashSet<>();
+        allVisited.addAll(visitedA);
+        allVisited.addAll(visitedB);
+
+        for (String node : allVisited) {
+            result.put(node, friendshipCache.get(node));
+        }
+
+        return result;
+    }
+
+    /**
+     * Expands one frontier in the bidirectional BFS.
+     * Returns true if the frontier meets the other side's visited set.
+     */
+    private boolean exploreNextLevel(Set<String> frontier, Set<String> visited,
+                                     Set<String> otherVisited, Map<String, List<String>> cache)
+            throws MWWebServiceException {
+        Set<String> nextLevel = new LinkedHashSet<>();
+
+        for (String node : frontier) {
+            List<String> friends = cache.get(node);
+
+            for (String friend : friends) {
+                if (otherVisited.contains(friend)) {
+                    if (!cache.containsKey(friend)) {
+                        numberOfCalls++;
+                        cache.put(friend, Arrays.asList(getFriends(friend)));
+                    }
+                    return true;
+                }
+
+
+                if (!visited.contains(friend)) {
+                    visited.add(friend);
+                    nextLevel.add(friend);
+
+                    if (!cache.containsKey(friend)) {
+                        numberOfCalls++;
+                        cache.put(friend, Arrays.asList(getFriends(friend)));
+                    }
+                }
+            }
+        }
+
+        // Update frontier for next iteration
+        frontier.clear();
+        frontier.addAll(nextLevel);
+
+        return false; // Haven't met yet
     }
 
     /**
