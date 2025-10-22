@@ -23,14 +23,11 @@ public class MWRegistryClient extends MWShell {
 	private final String authHeader;
 
 	public MWRegistryClient() {
-		// Initialize Jersey client
 		this.client = ClientBuilder.newClient();
 
-		// Read registry address
 		String registryAddress = readRegistryAddress();
 		this.registryTarget = client.target(registryAddress);
 
-		// Read credentials and prepare Basic Auth header
 		String[] credentials = readCredentials();
 		String auth = credentials[0] + ":" + credentials[1];
 		this.authHeader = "Basic " + Base64.getEncoder().encodeToString(auth.getBytes());
