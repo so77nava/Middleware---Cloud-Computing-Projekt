@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="../"
+ROOT_DIR=".."
 
-OUT_DIR="$ROOT_DIR/aufgabe1/build/classes"
+OUT_DIR="$ROOT_DIR/aufgabe1/build/"
 LIB_DIR="$ROOT_DIR/libs"
 SRC_ROOT="$ROOT_DIR/aufgabe1"
 
@@ -21,14 +21,12 @@ if [ -d "$LIB_DIR" ]; then
   done
 fi
 
-# Find Java sources
 SRC_COUNT=$(find "$SRC_ROOT" -name '*.java' | wc -l)
 if [ "$SRC_COUNT" -eq 0 ]; then
   echo "No Java sources found in $SRC_ROOT"
   exit 1
 fi
 
-# Compile
 if [ -n "$CLASSPATH" ]; then
   echo "Compiling with external jars in $LIB_DIR"
   find "$SRC_ROOT" -name '*.java' -print0 | xargs -0 javac -d "$OUT_DIR" -classpath "$CLASSPATH"
@@ -38,3 +36,6 @@ else
 fi
 
 echo "Build completed. Classes are in $OUT_DIR"
+
+CLASS_NAME="$1"
+java -cp "build:$LIB_DIR/*" "$CLASS_NAME"

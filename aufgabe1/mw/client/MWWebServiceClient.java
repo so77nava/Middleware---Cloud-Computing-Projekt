@@ -1,5 +1,7 @@
 package mw.client;
 
+import mw.path.MWPath;
+
 import javax.ws.rs.client.Client;
 import javax.ws.rs.client.ClientBuilder;
 import javax.ws.rs.client.WebTarget;
@@ -10,6 +12,7 @@ public class MWWebServiceClient extends MWShell {
 
     private final Client client;
     private final WebTarget facebookTarget;
+    private final WebTarget pathTarget;
     private final MWRegistryClient registryClient;
 
     public MWWebServiceClient() throws MWWebServiceException {
@@ -19,6 +22,10 @@ public class MWWebServiceClient extends MWShell {
         // Get Facebook service address from registry
         String facebookAddress = registryClient.getValue("i4", "facebook", "address");
         this.facebookTarget = client.target(facebookAddress);
+
+        // Get Path service address from registry
+        String pathAddress = registryClient.getValue("gruppe8", "localhostJay", "path");
+        this.pathTarget = client.target(pathAddress);
     }
 
     private void checkResponse(Response response) throws MWWebServiceException {
@@ -77,6 +84,19 @@ public class MWWebServiceClient extends MWShell {
         }
     }
 
+    public MWPath getPath(String startId, String endId) throws MWWebServiceException {
+        try (Response response = pathTarget.path("path").path(startId).path(endId)
+                .request(MediaType.APPLICATION_JSON)
+                .get()) {
+            checkResponse(response);
+            return response.readEntity(MWPath.class);
+        } catch (MWWebServiceException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new MWWebServiceException("Failed to get path", e);
+        }
+    }
+
     @Override
     protected boolean processCommand(String[] args) throws MWWebServiceException {
         switch(args[0]) {
@@ -87,6 +107,7 @@ public class MWWebServiceClient extends MWShell {
                         + "  search <string>\n"
                         + "  get-name <id>\n"
                         + "  get-friends <id>\n"
+                        + "  path <startID> <endID>\n"
                         + "  quit"
                 );
                 break;
@@ -123,6 +144,31 @@ public class MWWebServiceClient extends MWShell {
                         System.out.println(friendId + " - [Error: " + e.getMessage() + "]");
                     }
                 }
+                break;
+            case "path":
+            case "p":
+                if(args.length < 3) throw new IllegalArgumentException("Usage: path <startID> <endID>");
+                String startId = args[1];
+                String endId = args[2];
+                MWPath pathResult = getPath(startId, endId);
+
+                // Format output
+                System.out.println("Path from " + startId + " to " + endId + ":");
+                String[] pathIds = pathResult.getPath();
+                for(int i = 0; i < pathIds.length; i++) {
+                    String id = pathIds[i];
+                    try {
+                        String personName = getName(id);
+                        String arrow = (i < pathIds.length - 1) ? " →" : "";
+                        System.out.println("  " + (i + 1) + ". " + id + " - " + personName + arrow);
+                    } catch(MWWebServiceException e) {
+                        String arrow = (i < pathIds.length - 1) ? " →" : "";
+                        System.out.println("  " + (i + 1) + ". " + id + " - [Error: " + e.getMessage() + "]" + arrow);
+                    }
+                }
+                System.out.println(" [Path length: " + pathResult.getPath().length
+                        + " | IDs processed: " + pathResult.getNumberOfIds()
+                        + " | API calls: " + pathResult.getNumberOfCalls() + "]");
                 break;
             case "exit":
             case "quit":
