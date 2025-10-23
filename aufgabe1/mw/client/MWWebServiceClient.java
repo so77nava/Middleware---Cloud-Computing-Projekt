@@ -10,7 +10,6 @@ import javax.ws.rs.core.Response;
 
 public class MWWebServiceClient extends MWShell {
 
-    // ANSI Color codes
     private static final String RESET = "\u001B[0m";
     private static final String BOLD = "\u001B[1m";
     private static final String GREEN = "\u001B[32m";
@@ -21,14 +20,12 @@ public class MWWebServiceClient extends MWShell {
     private static final String MAGENTA = "\u001B[35m";
     private static final String GRAY = "\u001B[90m";
 
-    private final Client client;
     private final WebTarget facebookTarget;
     private final WebTarget pathTarget;
-    private final MWRegistryClient registryClient;
 
     public MWWebServiceClient() throws MWWebServiceException {
-        this.client = ClientBuilder.newClient();
-        this.registryClient = new MWRegistryClient();
+        Client client = ClientBuilder.newClient();
+        MWRegistryClient registryClient = new MWRegistryClient();
 
         // Get Facebook service address from registry
         String facebookAddress = registryClient.getValue("i4", "facebook", "address");
