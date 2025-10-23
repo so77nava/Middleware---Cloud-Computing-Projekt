@@ -23,21 +23,18 @@ import java.util.*;
 @Path("/path")
 public class MWPathServer {
 
-    final private Client client;
-    final private MWRegistryClient registryClient;
     final private WebTarget facebookTarget;
     private int numberOfCalls = 0;
 
-    // No-arg constructor: initialize web service client; wrap checked exception
+
     public MWPathServer() {
         try {
-            this.client = ClientBuilder.newClient();
-            this.registryClient = new MWRegistryClient();
+            Client client = ClientBuilder.newClient();
+            MWRegistryClient registryClient = new MWRegistryClient();
 
             String facebookAddress = registryClient.getValue("i4", "facebook", "address");
             this.facebookTarget = client.target(facebookAddress);
         } catch (MWWebServiceException e) {
-            // Convert to runtime so JAX-RS can still deploy the resource
             throw new IllegalStateException("Failed to initialize MWWebServiceClient", e);
         }
     }
@@ -72,24 +69,14 @@ public class MWPathServer {
         }
     }
 
-    /**
-     * Optimized bidirectional BFS that:
-     * 1. Caches all friend lookups (no duplicate calls)
-     * 2. Alternates expansion between start and end for better performance
-     * 3. Stops immediately when paths meet
-     * 4. Only returns nodes actually needed for shortest path
-     */
+
     private Map<String, Collection<String>> getCommonFriends(String A, String B) throws MWWebServiceException {
         if (Objects.equals(A, B)) {
             numberOfCalls++;
             String[] friends = getFriends(A);
             return Map.of(A, Arrays.asList(friends));
         }
-
-
         Map<String, List<String>> friendshipCache = new HashMap<>();
-
-
         Set<String> nextLevelA = new LinkedHashSet<>();
         Set<String> nextLevelB = new LinkedHashSet<>();
         Set<String> visitedA = new LinkedHashSet<>();
@@ -100,17 +87,6 @@ public class MWPathServer {
         visitedA.add(A);
         visitedB.add(B);
 
-        numberOfCalls++;
-        friendshipCache.put(A, Arrays.asList(getFriends(A)));
-        numberOfCalls++;
-        friendshipCache.put(B, Arrays.asList(getFriends(B)));
-
-        if (friendshipCache.get(A).contains(B)) {
-            Map<String, Collection<String>> result = new HashMap<>();
-            result.put(A, friendshipCache.get(A));
-            result.put(B, friendshipCache.get(B));
-            return result;
-        }
 
         while (!nextLevelA.isEmpty() && !nextLevelB.isEmpty()) {
             if (nextLevelA.size() <= nextLevelB.size()) {
@@ -123,7 +99,9 @@ public class MWPathServer {
                 }
             }
         }
-
+        if(nextLevelA.isEmpty() || nextLevelB.isEmpty()){
+            throw new MWWebServiceException(A + " and " + B + " are disconnected");
+        }
 
         Map<String, Collection<String>> result = new HashMap<>();
         Set<String> allVisited = new LinkedHashSet<>();
@@ -137,51 +115,37 @@ public class MWPathServer {
         return result;
     }
 
-    /**
-     * Expands one frontier in the bidirectional BFS.
-     * Returns true if the frontier meets the other side's visited set.
-     */
-    private boolean exploreNextLevel(Set<String> frontier, Set<String> visited,
+
+    private boolean exploreNextLevel(Set<String> nodesToProcess, Set<String> visited,
                                      Set<String> otherVisited, Map<String, List<String>> cache)
             throws MWWebServiceException {
         Set<String> nextLevel = new LinkedHashSet<>();
 
-        for (String node : frontier) {
-            List<String> friends = cache.get(node);
-
-            for (String friend : friends) {
-                if (otherVisited.contains(friend)) {
-                    if (!cache.containsKey(friend)) {
-                        numberOfCalls++;
-                        cache.put(friend, Arrays.asList(getFriends(friend)));
-                    }
-                    return true;
-                }
-
-
-                if (!visited.contains(friend)) {
-                    visited.add(friend);
+        for (String node : nodesToProcess) {
+            if(otherVisited.contains(node)) {
+                return true;
+            }
+            visited.add(node);
+        }
+        for(String node : nodesToProcess){
+            numberOfCalls++;
+            List<String> friends = List.of(getFriends(node));
+            for(String friend : friends) {
+                if(!visited.contains(friend)) {
+                    cache.put(node,friends);
                     nextLevel.add(friend);
-
-                    if (!cache.containsKey(friend)) {
-                        numberOfCalls++;
-                        cache.put(friend, Arrays.asList(getFriends(friend)));
-                    }
                 }
             }
+
         }
 
-        // Update frontier for next iteration
-        frontier.clear();
-        frontier.addAll(nextLevel);
+        nodesToProcess.clear();
+        nodesToProcess.addAll(nextLevel);
 
-        return false; // Haven't met yet
+        return false;
     }
 
-    /**
-     * Endpoint: GET /path/{startID}/{endID}
-     * Produces a custom media type `application/mwpath+json` containing an MWPath object.
-     */
+
     @Singleton
     @GET
     @Path("{startID}/{endID}")

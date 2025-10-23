@@ -18,12 +18,19 @@ import java.util.List;
 
 public class MWRegistryClient extends MWShell {
 
-	private final Client client;
+	private static final String RESET = "\u001B[0m";
+	private static final String BOLD = "\u001B[1m";
+	private static final String GREEN = "\u001B[32m";
+	private static final String BLUE = "\u001B[34m";
+	private static final String CYAN = "\u001B[36m";
+	private static final String YELLOW = "\u001B[33m";
+	private static final String GRAY = "\u001B[90m";
+
 	private final WebTarget registryTarget;
 	private final String authHeader;
 
 	public MWRegistryClient() {
-		this.client = ClientBuilder.newClient();
+		Client client = ClientBuilder.newClient();
 
 		String registryAddress = readRegistryAddress();
 		this.registryTarget = client.target(registryAddress);
@@ -234,8 +241,8 @@ public class MWRegistryClient extends MWShell {
 	// ###################
 
 	private void printPathStatistics() throws MWWebServiceException {
-		System.out.println("  Group  |  #IDs  | #Calls");
-		System.out.println("---------+--------+--------");
+		System.out.println(BOLD + "  Group  |  #IDs  | #Calls" + RESET);
+		System.out.println(GRAY + "---------+--------+--------" + RESET);
 		String[] groups = listGroups();
 		for(String group: groups) {
 			// Get ID statistics
@@ -256,7 +263,7 @@ public class MWRegistryClient extends MWShell {
 
 			// Print statistics
 			if(numberOfIDs.isEmpty() && numberOfCalls.isEmpty()) continue;
-			System.out.println(String.format("%-8s | %6s | %6s", group, numberOfIDs, numberOfCalls));
+			System.out.printf("%-8s | %6s | %6s%n", CYAN + group + RESET, numberOfIDs, numberOfCalls);
 		}
 	}
 
@@ -270,62 +277,68 @@ public class MWRegistryClient extends MWShell {
 		switch(args[0]) {
 		case "help":
 		case "h":
-			System.out.println("The following commands are available:\n"
-					+ "  help\n"
-					+ "  list-groups\n"
-					+ "  list-services <group>\n"
-					+ "  create-service <group> <service>\n"
-					+ "  delete-service <group> <service>\n"
-					+ "  list-keys <group> <service>\n"
-					+ "  get-value <group> <service> <key>\n"
-					+ "  put-value <group> <service> <key> <value>\n"
-					+ "  delete-value <group> <service> <key>\n"
-					+ "  path-statistics\n"
-					+ "  quit"
-			);
+			System.out.println(BOLD + "The following commands are available:" + RESET);
+			System.out.println("  " + YELLOW + "help" + RESET + "\t\t- Show this help message");
+			System.out.println("  " + YELLOW + "list-groups" + RESET + "\t- List available groups (aliases: lg)");
+			System.out.println("  " + YELLOW + "list-services <group>" + RESET + "\t- List services in a group (ls)");
+			System.out.println("  " + YELLOW + "create-service <group> <service>" + RESET + "\t- Create a service (cs)");
+			System.out.println("  " + YELLOW + "delete-service <group> <service>" + RESET + "\t- Delete a service (ds)");
+			System.out.println("  " + YELLOW + "list-keys <group> <service>" + RESET + "\t- List keys for a service (l)");
+			System.out.println("  " + YELLOW + "get-value <group> <service> <key>" + RESET + "\t- Get a value (g)");
+			System.out.println("  " + YELLOW + "put-value <group> <service> <key> <value>" + RESET + "\t- Put a value (p)");
+			System.out.println("  " + YELLOW + "delete-value <group> <service> <key>" + RESET + "\t- Delete a value (d)");
+			System.out.println("  " + YELLOW + "path-statistics" + RESET + "\t- Show stored path statistics (ps)");
+			System.out.println("  " + YELLOW + "quit" + RESET + "\t\t- Exit the shell");
 			break;
 		case "list-groups":
 		case "lg":
 			String[] groups = listGroups();
-			for(String group: groups) System.out.println(group);
+			System.out.println(BOLD + "Groups:" + RESET);
+			for(String group: groups) System.out.println("  " + BLUE + "- " + group + RESET);
 			break;
 		case "list-services":
 		case "ls":
 			if(args.length < 2) throw new IllegalArgumentException("Usage: list-services <group>");
 			String[] services = listServices(args[1]);
-			for(String service: services) System.out.println(service);
+			System.out.println(BOLD + "Services in group " + CYAN + args[1] + RESET + ":");
+			for(String service: services) System.out.println("  " + BLUE + "* " + service + RESET);
 			break;
 		case "create-service":
 		case "cs":
 			if(args.length < 3) throw new IllegalArgumentException("Usage: create-service <group> <service>");
 			createService(args[1], args[2]);
+			System.out.println(GREEN + "Created service '" + args[2] + "' in group '" + args[1] + "'" + RESET);
 			break;
 		case "delete-service":
 		case "ds":
 			if(args.length < 3) throw new IllegalArgumentException("Usage: delete-service <group> <service>");
 			deleteService(args[1], args[2]);
+			System.out.println(GREEN + "Deleted service '" + args[2] + "' from group '" + args[1] + "'" + RESET);
 			break;
 		case "list-keys":
 		case "l":
 			if(args.length < 3) throw new IllegalArgumentException("Usage: list-keys <group> <service>");
 			String[] keys = listKeys(args[1], args[2]);
-			for(String key: keys) System.out.println(key);
+			System.out.println(BOLD + "Keys in service " + CYAN + args[2] + RESET + " (group " + CYAN + args[1] + RESET + "):");
+			for(String key: keys) System.out.println("  " + BLUE + "- " + key + RESET);
 			break;
 		case "get-value":
 		case "g":
 			if(args.length < 4) throw new IllegalArgumentException("Usage: get-value <group> <service> <key>");
 			String value = getValue(args[1], args[2], args[3]);
-			System.out.println(value);
+			System.out.println(BOLD + args[3] + RESET + " = " + CYAN + value + RESET);
 			break;
 		case "put-value":
 		case "p":
 			if(args.length < 5) throw new IllegalArgumentException("Usage: put-value <group> <service> <key> <value>");
 			putValue(args[1], args[2], args[3], args[4]);
+			System.out.println(GREEN + "Set '" + args[3] + "' = '" + args[4] + "' in service '" + args[2] + "' (group '" + args[1] + "')" + RESET);
 			break;
 		case "delete-value":
 		case "d":
 			if(args.length < 4) throw new IllegalArgumentException("Usage: delete-value <group> <service> <key>");
 			deleteValue(args[1], args[2], args[3]);
+			System.out.println(GREEN + "Deleted key '" + args[3] + "' from service '" + args[2] + "' (group '" + args[1] + "')" + RESET);
 			break;
 		case "path-statistics":
 		case "ps":

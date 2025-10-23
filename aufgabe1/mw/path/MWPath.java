@@ -5,7 +5,6 @@ public class MWPath {
     private int numberOfIds;
     private int numberOfCalls;
 
-    // No-arg constructor required by some JSON-B implementations
     public MWPath() {
     }
 
