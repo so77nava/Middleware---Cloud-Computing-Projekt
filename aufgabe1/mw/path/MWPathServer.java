@@ -5,13 +5,12 @@ import org.glassfish.jersey.grizzly2.httpserver.GrizzlyHttpServerFactory;
 import org.glassfish.jersey.server.ResourceConfig;
 
 import javax.inject.Singleton;
-import javax.ws.rs.GET;
-import javax.ws.rs.Path;
-import javax.ws.rs.PathParam;
-import javax.ws.rs.WebApplicationException;
+import javax.ws.rs.*;
 import javax.ws.rs.client.Client;
 import javax.ws.rs.client.ClientBuilder;
+import javax.ws.rs.client.Entity;
 import javax.ws.rs.client.WebTarget;
+import javax.ws.rs.core.GenericType;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
 import javax.ws.rs.core.UriBuilder;
@@ -69,8 +68,21 @@ public class MWPathServer {
         }
     }
 
+    public Map<String, HashSet<String>> getFriendsBatch(String[] ids) throws MWWebServiceException {
+        try (Response response = facebookTarget.path("friends")
+                .request(MediaType.APPLICATION_JSON)
+                .post(Entity.json(ids))) {
+            checkResponse(response);
+            return response.readEntity(new GenericType<>() {});
+        } catch (MWWebServiceException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new MWWebServiceException("Failed to get friends batch", e);
+        }
+    }
 
-    private Map<String, Collection<String>> getCommonFriends(String A, String B) throws MWWebServiceException {
+
+    private Map<String, Collection<String>> getCommonFriends(String A, String B, boolean useBatching) throws MWWebServiceException {
         if (Objects.equals(A, B)) {
             numberOfCalls++;
             String[] friends = getFriends(A);
@@ -90,11 +102,11 @@ public class MWPathServer {
 
         while (!nextLevelA.isEmpty() && !nextLevelB.isEmpty()) {
             if (nextLevelA.size() <= nextLevelB.size()) {
-                if (exploreNextLevel(nextLevelA, visitedA, visitedB, friendshipCache)) {
+                if (exploreNextLevel(nextLevelA, visitedA, visitedB, friendshipCache, useBatching)) {
                     break;
                 }
             } else {
-                if (exploreNextLevel(nextLevelB, visitedB, visitedA, friendshipCache)) {
+                if (exploreNextLevel(nextLevelB, visitedB, visitedA, friendshipCache, useBatching)) {
                     break;
                 }
             }
@@ -117,7 +129,7 @@ public class MWPathServer {
 
 
     private boolean exploreNextLevel(Set<String> nodesToProcess, Set<String> visited,
-                                     Set<String> otherVisited, Map<String, List<String>> cache)
+                                     Set<String> otherVisited, Map<String, List<String>> cache, boolean useBatching)
             throws MWWebServiceException {
         Set<String> nextLevel = new LinkedHashSet<>();
 
@@ -127,13 +139,33 @@ public class MWPathServer {
             }
             visited.add(node);
         }
-        for(String node : nodesToProcess){
+
+        if (useBatching) {
             numberOfCalls++;
-            List<String> friends = List.of(getFriends(node));
-            for(String friend : friends) {
-                if(!visited.contains(friend)) {
-                    cache.put(node,friends);
-                    nextLevel.add(friend);
+            String[] nodeArray = nodesToProcess.toArray(new String[0]);
+            Map<String, HashSet<String>> friendsMap = getFriendsBatch(nodeArray);
+
+            for(String node : nodesToProcess){
+                HashSet<String> friends = friendsMap.get(node);
+                if (friends != null) {
+                    List<String> friendsList = new ArrayList<>(friends);
+                    cache.put(node, friendsList);
+                    for(String friend : friends) {
+                        if(!visited.contains(friend)) {
+                            nextLevel.add(friend);
+                        }
+                    }
+                }
+            }
+        } else {
+            for(String node : nodesToProcess){
+                numberOfCalls++;
+                List<String> friends = List.of(getFriends(node));
+                cache.put(node, friends);
+                for(String friend : friends) {
+                    if(!visited.contains(friend)) {
+                        nextLevel.add(friend);
+                    }
                 }
             }
 
@@ -149,13 +181,13 @@ public class MWPathServer {
     @Singleton
     @GET
     @Path("{startID}/{endID}")
-    public Response getPath(@PathParam("startID") String startID, @PathParam("endID") String endID) {
+    public Response getPath(@PathParam("startID") String startID,
+                           @PathParam("endID") String endID,
+                           @QueryParam("batching") @DefaultValue("true") boolean batching) {
         try {
-            System.out.println("Received request for path " + startID + " " + endID);
             numberOfCalls = 0;
-            Map<String, Collection<String>> friendships = getCommonFriends(startID, endID);
+            Map<String, Collection<String>> friendships = getCommonFriends(startID, endID, batching);
             int numberOfIds = friendships.size();
-            System.out.println("Finished collecting common friendships");
             String[] path = MWDijkstra.getShortestPath(startID, endID, friendships);
 
             return Response.ok(new MWPath(path,numberOfIds,numberOfCalls)).build();

@@ -7,7 +7,6 @@ import javax.ws.rs.client.WebTarget;
 
 
 import javax.ws.rs.core.HttpHeaders;
-import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -130,7 +129,7 @@ public class MWRegistryClient extends MWShell {
 	// ##########
 
 	public String[] listGroups() throws MWWebServiceException {
-		try (Response response = registryTarget.request(MediaType.APPLICATION_JSON).get()) {
+		try (Response response = registryTarget.request().get()) {
 			checkResponse(response);
 			return response.readEntity(String[].class);
 		} catch (MWWebServiceException e) {
@@ -145,7 +144,7 @@ public class MWRegistryClient extends MWShell {
 	// ############
 
 	public String[] listServices(String group) throws MWWebServiceException {
-		try (Response response = registryTarget.path(group).request(MediaType.APPLICATION_JSON).get()) {
+		try (Response response = registryTarget.path(group).request().get()) {
 			checkResponse(response);
 			return response.readEntity(String[].class);
 		} catch (MWWebServiceException e) {
@@ -187,7 +186,7 @@ public class MWRegistryClient extends MWShell {
 
 	public String[] listKeys(String group, String service) throws MWWebServiceException {
 		try (Response response = registryTarget.path(group).path(service)
-				.request(MediaType.APPLICATION_JSON).get()) {
+				.request().get()) {
 			checkResponse(response);
 			return response.readEntity(String[].class);
 		} catch (MWWebServiceException e) {
@@ -199,7 +198,7 @@ public class MWRegistryClient extends MWShell {
 
 	public String getValue(String group, String service, String key) throws MWWebServiceException {
 		try (Response response = registryTarget.path(group).path(service).path(key)
-				.request(MediaType.TEXT_PLAIN).get()) {
+				.request().get()) {
 			checkResponse(response);
 			return response.readEntity(String.class);
 		} catch (MWWebServiceException e) {
