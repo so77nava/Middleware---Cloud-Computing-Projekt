@@ -40,7 +40,7 @@ public class MWWebServiceClient extends MWShell {
         this.facebookTarget = client.target(facebookAddress);
 
         // Get Path service address from registry
-        String pathAddress = registryClient.getValue("gruppe8", "localhostJay", "path");
+        String pathAddress = registryClient.getValue("gruppe8", "jayCipHost", "path");
         this.pathTarget = client.target(pathAddress);
     }
 
@@ -339,7 +339,7 @@ public class MWWebServiceClient extends MWShell {
                 System.out.println();
 
                 // Benchmark with batching
-                System.out.println(BOLD + GREEN + "Running with BATCHING..." + RESET);
+                System.out.println(BOLD + GREEN + "Running WITH batching..." + RESET);
                 long batchingTime = 0;
                 int batchingCalls = 0;
                 int batchingIds = 0;

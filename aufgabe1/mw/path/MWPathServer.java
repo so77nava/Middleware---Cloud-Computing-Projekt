@@ -31,11 +31,26 @@ public class MWPathServer {
             Client client = ClientBuilder.newClient();
             MWRegistryClient registryClient = new MWRegistryClient();
 
-            String facebookAddress = registryClient.getValue("i4", "facebook", "address");
+            String facebookAddress = ensureAbsoluteUri(registryClient.getValue("i4", "facebook", "address"));
             this.facebookTarget = client.target(facebookAddress);
         } catch (MWWebServiceException e) {
             throw new IllegalStateException("Failed to initialize MWWebServiceClient", e);
         }
+    }
+
+    /**
+     * Ensures a URI has a scheme (http:// or https://). If no scheme is present, adds http://
+     */
+    private String ensureAbsoluteUri(String uri) {
+        if (uri == null || uri.isEmpty()) {
+            throw new IllegalArgumentException("URI cannot be null or empty");
+        }
+        // Check if URI already has a scheme
+        if (!uri.matches("^[a-zA-Z][a-zA-Z0-9+.-]*://.*")) {
+            // No scheme found, add http:// prefix
+            return "http://" + uri;
+        }
+        return uri;
     }
 
     private void checkResponse(Response response) throws MWWebServiceException {
