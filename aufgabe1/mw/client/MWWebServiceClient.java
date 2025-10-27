@@ -4,9 +4,12 @@ import mw.path.MWPath;
 
 import javax.ws.rs.client.Client;
 import javax.ws.rs.client.ClientBuilder;
+import javax.ws.rs.client.Entity;
 import javax.ws.rs.client.WebTarget;
-import javax.ws.rs.core.MediaType;
+import javax.ws.rs.core.GenericType;
 import javax.ws.rs.core.Response;
+import java.util.HashSet;
+import java.util.Map;
 
 public class MWWebServiceClient extends MWShell {
 
@@ -55,7 +58,7 @@ public class MWWebServiceClient extends MWShell {
     public String[] search(String string) throws MWWebServiceException {
         try (Response response = facebookTarget.path("search")
                 .queryParam("string", string)
-                .request(MediaType.APPLICATION_JSON)
+                .request()
                 .get()) {
             checkResponse(response);
             return response.readEntity(String[].class);
@@ -68,7 +71,7 @@ public class MWWebServiceClient extends MWShell {
 
     public String getName(String id) throws MWWebServiceException {
         try (Response response = facebookTarget.path("names").path(id)
-                .request(MediaType.TEXT_PLAIN)
+                .request()
                 .get()) {
             checkResponse(response);
             return response.readEntity(String.class);
@@ -79,9 +82,22 @@ public class MWWebServiceClient extends MWShell {
         }
     }
 
+    public String[] getNames(String[] ids) throws MWWebServiceException {
+        try (Response response = facebookTarget.path("names")
+                .request()
+                .post(Entity.json(ids))) {
+            checkResponse(response);
+            return response.readEntity(String[].class);
+        } catch (MWWebServiceException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new MWWebServiceException("Failed to get names", e);
+        }
+    }
+
     public String[] getFriends(String id) throws MWWebServiceException {
         try (Response response = facebookTarget.path("friends").path(id)
-                .request(MediaType.APPLICATION_JSON)
+                .request()
                 .get()) {
             checkResponse(response);
             return response.readEntity(String[].class);
@@ -92,12 +108,30 @@ public class MWWebServiceClient extends MWShell {
         }
     }
 
-    public MWPath getPath(String startId, String endId) throws MWWebServiceException {
-        try (Response response = pathTarget.path("path").path(startId).path(endId)
-                .request(MediaType.APPLICATION_JSON)
-                .get()) {
+    public Map<String, HashSet<String>> getFriendsBatch(String[] ids) throws MWWebServiceException {
+        try (Response response = facebookTarget.path("friends")
+                .request()
+                .post(Entity.json(ids))) {
             checkResponse(response);
-            return response.readEntity(MWPath.class);
+            return response.readEntity(new GenericType<>() {});
+        } catch (MWWebServiceException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new MWWebServiceException("Failed to get friends batch", e);
+        }
+    }
+
+    public MWPath getPath(String startId, String endId, Boolean batching) throws MWWebServiceException {
+        try {
+            WebTarget target = pathTarget.path("path").path(startId).path(endId);
+            if (batching != null) {
+                target = target.queryParam("batching", batching);
+            }
+            Response response = target.request().get();
+            checkResponse(response);
+            MWPath result = response.readEntity(MWPath.class);
+            response.close();
+            return result;
         } catch (MWWebServiceException e) {
             throw e;
         } catch (Exception e) {
@@ -115,7 +149,8 @@ public class MWWebServiceClient extends MWShell {
                 System.out.println(YELLOW + "  search" + RESET + " <string>" + GRAY + " - Search for users by name" + RESET);
                 System.out.println(YELLOW + "  get-name" + RESET + " <id>" + GRAY + " - Get name for a user ID" + RESET);
                 System.out.println(YELLOW + "  get-friends" + RESET + " <id>" + GRAY + " - Get friends list for a user" + RESET);
-                System.out.println(YELLOW + "  path" + RESET + " <startID> <endID>" + GRAY + " - Find path between two users" + RESET);
+                System.out.println(YELLOW + "  path" + RESET + " <startID> <endID> [batching]" + GRAY + " - Find path between two users (batching: true/false, default: true)" + RESET);
+                System.out.println(YELLOW + "  benchmark" + RESET + " [n]" + GRAY + " - Compare batching vs non-batching performance (default n=10)" + RESET);
                 System.out.println(YELLOW + "  quit" + RESET + GRAY + " - Exit the shell" + RESET);
                 break;
             case "search":
@@ -123,13 +158,13 @@ public class MWWebServiceClient extends MWShell {
                 if(args.length < 2) throw new IllegalArgumentException("Usage: search <string>");
                 String[] ids = search(args[1]);
                 System.out.println(BOLD + GREEN + "Found " + ids.length + " results:" + RESET);
-                for(String id : ids) {
-                    try {
-                        String name = getName(id);
-                        System.out.println(BLUE + id + RESET + " - " + name);
-                    } catch(MWWebServiceException e) {
-                        System.out.println(BLUE + id + RESET + " - " + RED + "[Error: " + e.getMessage() + "]" + RESET);
+                try {
+                    String[] names = getNames(ids);
+                    for(int i = 0; i < ids.length; i++) {
+                        System.out.println(BLUE + ids[i] + RESET + " - " + names[i]);
                     }
+                } catch(MWWebServiceException e) {
+                    System.out.println(RED + "[Error fetching names: " + e.getMessage() + "]" + RESET);
                 }
                 break;
             case "get-name":
@@ -143,39 +178,135 @@ public class MWWebServiceClient extends MWShell {
                 if(args.length < 2) throw new IllegalArgumentException("Usage: get-friends <id>");
                 String[] friendIds = getFriends(args[1]);
                 System.out.println(BOLD + GREEN + "Found " + friendIds.length + " friends:" + RESET);
-                for(String friendId : friendIds) {
-                    try {
-                        String friendName = getName(friendId);
-                        System.out.println(BLUE + friendId + RESET + " - " + friendName);
-                    } catch(MWWebServiceException e) {
-                        System.out.println(BLUE + friendId + RESET + " - " + RED + "[Error: " + e.getMessage() + "]" + RESET);
+                try {
+                    String[] friendNames = getNames(friendIds);
+                    for(int i = 0; i < friendIds.length; i++) {
+                        System.out.println(BLUE + friendIds[i] + RESET + " - " + friendNames[i]);
                     }
+                } catch(MWWebServiceException e) {
+                    System.out.println(RED + "[Error fetching friend names: " + e.getMessage() + "]" + RESET);
                 }
                 break;
             case "path":
             case "p":
-                if(args.length < 3) throw new IllegalArgumentException("Usage: path <startID> <endID>");
+                if(args.length < 3) throw new IllegalArgumentException("Usage: path <startID> <endID> [batching]");
                 String startId = args[1];
                 String endId = args[2];
-                MWPath pathResult = getPath(startId, endId);
+                boolean batching = true;
+                if(args.length >= 4) {
+                    batching = Boolean.parseBoolean(args[3]);
+                }
+                MWPath pathResult = getPath(startId, endId, batching);
 
-                // Format output
                 System.out.println(BOLD + MAGENTA + "Path from " + BLUE + startId + MAGENTA + " to " + BLUE + endId + ":" + RESET);
                 String[] pathIds = pathResult.getPath();
-                for(int i = 0; i < pathIds.length; i++) {
-                    String id = pathIds[i];
-                    try {
-                        String personName = getName(id);
+                try {
+                    String[] pathNames = getNames(pathIds);
+                    for(int i = 0; i < pathIds.length; i++) {
+                        String id = pathIds[i];
+                        String personName = pathNames[i];
                         String arrow = (i < pathIds.length - 1) ? GREEN + " → " + RESET : "";
                         System.out.println(GRAY + "  " + (i + 1) + "." + RESET + " " + BLUE + id + RESET + " - " + BOLD + personName + RESET + arrow);
-                    } catch(MWWebServiceException e) {
-                        String arrow = (i < pathIds.length - 1) ? GREEN + " → " + RESET : "";
-                        System.out.println(GRAY + "  " + (i + 1) + "." + RESET + " " + BLUE + id + RESET + " - " + RED + "[Error: " + e.getMessage() + "]" + RESET + arrow);
                     }
+                } catch(MWWebServiceException e) {
+                    System.out.println(RED + "[Error fetching path names: " + e.getMessage() + "]" + RESET);
                 }
                 System.out.println(GRAY + "  [Path length: " + CYAN + pathResult.getPath().length
                         + GRAY + " | IDs processed: " + CYAN + pathResult.getNumberOfIds()
                         + GRAY + " | API calls: " + CYAN + pathResult.getNumberOfCalls() + GRAY + "]" + RESET);
+                break;
+            case "benchmark":
+            case "b":
+                int n = 10;
+                if(args.length >= 2) {
+                    try {
+                        n = Integer.parseInt(args[1]);
+                        if(n <= 0) throw new IllegalArgumentException("n must be positive");
+                    } catch(NumberFormatException e) {
+                        throw new IllegalArgumentException("Invalid number: " + args[1]);
+                    }
+                }
+
+                String benchStartId = "1694452301";
+                String benchEndId = "100000859170147";
+
+                System.out.println(BOLD + CYAN + "=== Benchmark: Batching vs Non-Batching ===" + RESET);
+                System.out.println(GRAY + "Path: " + BLUE + benchStartId + GRAY + " → " + BLUE + benchEndId + RESET);
+                System.out.println(GRAY + "Iterations: " + CYAN + n + RESET);
+                System.out.println();
+
+                // Benchmark with batching
+                System.out.println(BOLD + GREEN + "Running with BATCHING..." + RESET);
+                long batchingTime = 0;
+                int batchingCalls = 0;
+                int batchingIds = 0;
+                int pathLength = 0;
+
+                for(int i = 0; i < n; i++) {
+                    System.out.print(GRAY + "  Run " + (i+1) + "/" + n + "..." + RESET);
+                    long startTime = System.nanoTime();
+                    try {
+                        MWPath result = getPath(benchStartId, benchEndId, true);
+                        long endTime = System.nanoTime();
+                        long currenTime = endTime - startTime;
+                        batchingTime += currenTime;
+                        batchingCalls = result.getNumberOfCalls();
+                        batchingIds = result.getNumberOfIds();
+                        pathLength = result.getPath().length;
+                        System.out.println(GREEN + " ✓ " + GRAY + String.format("%.2f ms", currenTime / 1_000_000.0) + RESET);
+                    } catch(MWWebServiceException e) {
+                        System.out.println(RED + " ✗ Error: " + e.getMessage() + RESET);
+                        return true;
+                    }
+                }
+
+                // Benchmark without batching
+                System.out.println();
+                System.out.println(BOLD + YELLOW + "Running WITHOUT batching..." + RESET);
+                int noBatchingCalls = 0;
+                long noBatchingTime = 0;
+
+                for(int i = 0; i < n; i++) {
+                    System.out.print(GRAY + "  Run " + (i+1) + "/" + n + "..." + RESET);
+                    long startTime = System.nanoTime();
+                    try {
+                        MWPath result = getPath(benchStartId, benchEndId, false);
+                        long endTime = System.nanoTime();
+                        long currenTime = endTime - startTime;
+                        noBatchingTime +=  currenTime;
+                        noBatchingCalls = result.getNumberOfCalls();
+                        System.out.println(GREEN + " ✓ " + GRAY + String.format("%.2f ms", currenTime / 1_000_000.0) + RESET);
+                    } catch(MWWebServiceException e) {
+                        System.out.println(RED + " ✗ Error: " + e.getMessage() + RESET);
+                        return true;
+                    }
+                }
+
+                double batchingMean = batchingTime / (double)n / 1_000_000.0;
+                double noBatchingMean = noBatchingTime / (double)n / 1_000_000.0;
+                double speedup = noBatchingMean / batchingMean;
+                double improvement = ((noBatchingMean - batchingMean) / noBatchingMean) * 100;
+
+                // Display results
+                System.out.println();
+                System.out.println(BOLD + CYAN + "=== Results ===" + RESET);
+                System.out.println(BOLD + GREEN + "WITH Batching:" + RESET);
+                System.out.println("  Mean time:  " + CYAN + String.format("%.2f ms", batchingMean) + RESET);
+                System.out.println("  API calls:  " + CYAN + batchingCalls + RESET);
+                System.out.println("  IDs found:  " + CYAN + batchingIds + RESET);
+                System.out.println("  Path length:" + CYAN + pathLength + RESET);
+
+                System.out.println();
+                System.out.println(BOLD + YELLOW + "WITHOUT Batching:" + RESET);
+                System.out.println("  Mean time:  " + CYAN + String.format("%.2f ms", noBatchingMean) + RESET);
+                System.out.println("  API calls:  " + CYAN + noBatchingCalls + RESET);
+
+                System.out.println();
+                System.out.println(BOLD + MAGENTA + "Performance Comparison:" + RESET);
+                System.out.println("  Speedup:       " + GREEN + String.format("%.2fx", speedup) + RESET);
+                System.out.println("  Improvement:   " + GREEN + String.format("%.1f%%", improvement) + RESET);
+                System.out.println("  API reduction: " + GREEN + (noBatchingCalls - batchingCalls) + " calls" + RESET +
+                                   GRAY + " (" + String.format("%.1f%%", ((noBatchingCalls - batchingCalls) / (double)noBatchingCalls) * 100) + " fewer)" + RESET);
                 break;
             case "exit":
             case "quit":
