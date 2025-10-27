@@ -10,6 +10,10 @@ import javax.ws.rs.core.GenericType;
 import javax.ws.rs.core.Response;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.concurrent.Future;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 public class MWWebServiceClient extends MWShell {
 
@@ -22,6 +26,7 @@ public class MWWebServiceClient extends MWShell {
     private static final String RED = "\u001B[31m";
     private static final String MAGENTA = "\u001B[35m";
     private static final String GRAY = "\u001B[90m";
+    private final int TIME_OUT = 120;
 
     private final WebTarget facebookTarget;
     private final WebTarget pathTarget;
@@ -56,12 +61,29 @@ public class MWWebServiceClient extends MWShell {
     }
 
     public String[] search(String string) throws MWWebServiceException {
-        try (Response response = facebookTarget.path("search")
-                .queryParam("string", string)
-                .request()
-                .get()) {
+        try {
+            Future<Response> futureResponse = facebookTarget.path("search")
+                    .queryParam("string", string)
+                    .request()
+                    .async()
+                    .get();
+
+            Response response = futureResponse.get(TIME_OUT, TimeUnit.SECONDS);
             checkResponse(response);
-            return response.readEntity(String[].class);
+            String[] result = response.readEntity(String[].class);
+            response.close();
+            return result;
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof MWWebServiceException) {
+                throw (MWWebServiceException) cause;
+            }
+            throw new MWWebServiceException("Failed to search", cause != null ? cause : e);
+        } catch (TimeoutException e) {
+            throw new MWWebServiceException("Search request timed out", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new MWWebServiceException("Search request interrupted", e);
         } catch (MWWebServiceException e) {
             throw e;
         } catch (Exception e) {
@@ -70,11 +92,28 @@ public class MWWebServiceClient extends MWShell {
     }
 
     public String getName(String id) throws MWWebServiceException {
-        try (Response response = facebookTarget.path("names").path(id)
-                .request()
-                .get()) {
+        try {
+            Future<Response> futureResponse = facebookTarget.path("names").path(id)
+                    .request()
+                    .async()
+                    .get();
+
+            Response response = futureResponse.get(TIME_OUT, TimeUnit.SECONDS);
             checkResponse(response);
-            return response.readEntity(String.class);
+            String result = response.readEntity(String.class);
+            response.close();
+            return result;
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof MWWebServiceException) {
+                throw (MWWebServiceException) cause;
+            }
+            throw new MWWebServiceException("Failed to get name", cause != null ? cause : e);
+        } catch (TimeoutException e) {
+            throw new MWWebServiceException("Get name request timed out", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new MWWebServiceException("Get name request interrupted", e);
         } catch (MWWebServiceException e) {
             throw e;
         } catch (Exception e) {
@@ -83,11 +122,28 @@ public class MWWebServiceClient extends MWShell {
     }
 
     public String[] getNames(String[] ids) throws MWWebServiceException {
-        try (Response response = facebookTarget.path("names")
-                .request()
-                .post(Entity.json(ids))) {
+        try {
+            Future<Response> futureResponse = facebookTarget.path("names")
+                    .request()
+                    .async()
+                    .post(Entity.json(ids));
+
+            Response response = futureResponse.get(TIME_OUT, TimeUnit.SECONDS);
             checkResponse(response);
-            return response.readEntity(String[].class);
+            String[] result = response.readEntity(String[].class);
+            response.close();
+            return result;
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof MWWebServiceException) {
+                throw (MWWebServiceException) cause;
+            }
+            throw new MWWebServiceException("Failed to get names", cause != null ? cause : e);
+        } catch (TimeoutException e) {
+            throw new MWWebServiceException("Get names request timed out", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new MWWebServiceException("Get names request interrupted", e);
         } catch (MWWebServiceException e) {
             throw e;
         } catch (Exception e) {
@@ -96,11 +152,28 @@ public class MWWebServiceClient extends MWShell {
     }
 
     public String[] getFriends(String id) throws MWWebServiceException {
-        try (Response response = facebookTarget.path("friends").path(id)
-                .request()
-                .get()) {
+        try {
+            Future<Response> futureResponse = facebookTarget.path("friends").path(id)
+                    .request()
+                    .async()
+                    .get();
+
+            Response response = futureResponse.get(TIME_OUT, TimeUnit.SECONDS);
             checkResponse(response);
-            return response.readEntity(String[].class);
+            String[] result = response.readEntity(String[].class);
+            response.close();
+            return result;
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof MWWebServiceException) {
+                throw (MWWebServiceException) cause;
+            }
+            throw new MWWebServiceException("Failed to get friends", cause != null ? cause : e);
+        } catch (TimeoutException e) {
+            throw new MWWebServiceException("Get friends request timed out", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new MWWebServiceException("Get friends request interrupted", e);
         } catch (MWWebServiceException e) {
             throw e;
         } catch (Exception e) {
@@ -109,11 +182,28 @@ public class MWWebServiceClient extends MWShell {
     }
 
     public Map<String, HashSet<String>> getFriendsBatch(String[] ids) throws MWWebServiceException {
-        try (Response response = facebookTarget.path("friends")
-                .request()
-                .post(Entity.json(ids))) {
+        try {
+            Future<Response> futureResponse = facebookTarget.path("friends")
+                    .request()
+                    .async()
+                    .post(Entity.json(ids));
+
+            Response response = futureResponse.get(TIME_OUT, TimeUnit.SECONDS);
             checkResponse(response);
-            return response.readEntity(new GenericType<>() {});
+            Map<String, HashSet<String>> result = response.readEntity(new GenericType<>() {});
+            response.close();
+            return result;
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof MWWebServiceException) {
+                throw (MWWebServiceException) cause;
+            }
+            throw new MWWebServiceException("Failed to get friends batch", cause != null ? cause : e);
+        } catch (TimeoutException e) {
+            throw new MWWebServiceException("Get friends batch request timed out", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new MWWebServiceException("Get friends batch request interrupted", e);
         } catch (MWWebServiceException e) {
             throw e;
         } catch (Exception e) {
@@ -127,11 +217,24 @@ public class MWWebServiceClient extends MWShell {
             if (batching != null) {
                 target = target.queryParam("batching", batching);
             }
-            Response response = target.request().get();
+
+            Future<Response> futureResponse = target.request().async().get();
+            Response response = futureResponse.get(TIME_OUT, TimeUnit.SECONDS);
             checkResponse(response);
             MWPath result = response.readEntity(MWPath.class);
             response.close();
             return result;
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof MWWebServiceException) {
+                throw (MWWebServiceException) cause;
+            }
+            throw new MWWebServiceException("Failed to get path", cause != null ? cause : e);
+        } catch (TimeoutException e) {
+            throw new MWWebServiceException("Get path request timed out", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new MWWebServiceException("Get path request interrupted", e);
         } catch (MWWebServiceException e) {
             throw e;
         } catch (Exception e) {
