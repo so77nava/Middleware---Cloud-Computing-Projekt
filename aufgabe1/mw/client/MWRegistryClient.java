@@ -14,6 +14,10 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Base64;
 import java.util.List;
+import java.util.concurrent.Future;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 public class MWRegistryClient extends MWShell {
 
@@ -24,6 +28,7 @@ public class MWRegistryClient extends MWShell {
 	private static final String CYAN = "\u001B[36m";
 	private static final String YELLOW = "\u001B[33m";
 	private static final String GRAY = "\u001B[90m";
+	private final int TIME_OUT = 120;
 
 	private final WebTarget registryTarget;
 	private final String authHeader;
@@ -129,9 +134,24 @@ public class MWRegistryClient extends MWShell {
 	// ##########
 
 	public String[] listGroups() throws MWWebServiceException {
-		try (Response response = registryTarget.request().get()) {
+		try {
+			Future<Response> futureResponse = registryTarget.request().async().get();
+			Response response = futureResponse.get(TIME_OUT, TimeUnit.SECONDS);
 			checkResponse(response);
-			return response.readEntity(String[].class);
+			String[] result = response.readEntity(String[].class);
+			response.close();
+			return result;
+		} catch (ExecutionException e) {
+			Throwable cause = e.getCause();
+			if (cause instanceof MWWebServiceException) {
+				throw (MWWebServiceException) cause;
+			}
+			throw new MWWebServiceException("Failed to list groups", cause != null ? cause : e);
+		} catch (TimeoutException e) {
+			throw new MWWebServiceException("List groups request timed out", e);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new MWWebServiceException("List groups request interrupted", e);
 		} catch (MWWebServiceException e) {
 			throw e;
 		} catch (Exception e) {
@@ -144,9 +164,24 @@ public class MWRegistryClient extends MWShell {
 	// ############
 
 	public String[] listServices(String group) throws MWWebServiceException {
-		try (Response response = registryTarget.path(group).request().get()) {
+		try {
+			Future<Response> futureResponse = registryTarget.path(group).request().async().get();
+			Response response = futureResponse.get(TIME_OUT, TimeUnit.SECONDS);
 			checkResponse(response);
-			return response.readEntity(String[].class);
+			String[] result = response.readEntity(String[].class);
+			response.close();
+			return result;
+		} catch (ExecutionException e) {
+			Throwable cause = e.getCause();
+			if (cause instanceof MWWebServiceException) {
+				throw (MWWebServiceException) cause;
+			}
+			throw new MWWebServiceException("Failed to list services", cause != null ? cause : e);
+		} catch (TimeoutException e) {
+			throw new MWWebServiceException("List services request timed out", e);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new MWWebServiceException("List services request interrupted", e);
 		} catch (MWWebServiceException e) {
 			throw e;
 		} catch (Exception e) {
@@ -155,11 +190,26 @@ public class MWRegistryClient extends MWShell {
 	}
 
 	public void createService(String group, String service) throws MWWebServiceException {
-		try (Response response = registryTarget.path(group).path(service)
-				.request()
-				.header(HttpHeaders.AUTHORIZATION, authHeader)
-				.put(Entity.text(""))) {
+		try {
+			Future<Response> futureResponse = registryTarget.path(group).path(service)
+					.request()
+					.header(HttpHeaders.AUTHORIZATION, authHeader)
+					.async()
+					.put(Entity.text(""));
+			Response response = futureResponse.get(TIME_OUT, TimeUnit.SECONDS);
 			checkResponse(response);
+			response.close();
+		} catch (ExecutionException e) {
+			Throwable cause = e.getCause();
+			if (cause instanceof MWWebServiceException) {
+				throw (MWWebServiceException) cause;
+			}
+			throw new MWWebServiceException("Failed to create service", cause != null ? cause : e);
+		} catch (TimeoutException e) {
+			throw new MWWebServiceException("Create service request timed out", e);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new MWWebServiceException("Create service request interrupted", e);
 		} catch (MWWebServiceException e) {
 			throw e;
 		} catch (Exception e) {
@@ -168,11 +218,26 @@ public class MWRegistryClient extends MWShell {
 	}
 
 	public void deleteService(String group, String service) throws MWWebServiceException {
-		try (Response response = registryTarget.path(group).path(service)
-				.request()
-				.header(HttpHeaders.AUTHORIZATION, authHeader)
-				.delete()) {
+		try {
+			Future<Response> futureResponse = registryTarget.path(group).path(service)
+					.request()
+					.header(HttpHeaders.AUTHORIZATION, authHeader)
+					.async()
+					.delete();
+			Response response = futureResponse.get(TIME_OUT, TimeUnit.SECONDS);
 			checkResponse(response);
+			response.close();
+		} catch (ExecutionException e) {
+			Throwable cause = e.getCause();
+			if (cause instanceof MWWebServiceException) {
+				throw (MWWebServiceException) cause;
+			}
+			throw new MWWebServiceException("Failed to delete service", cause != null ? cause : e);
+		} catch (TimeoutException e) {
+			throw new MWWebServiceException("Delete service request timed out", e);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new MWWebServiceException("Delete service request interrupted", e);
 		} catch (MWWebServiceException e) {
 			throw e;
 		} catch (Exception e) {
@@ -185,10 +250,25 @@ public class MWRegistryClient extends MWShell {
 	// ###########
 
 	public String[] listKeys(String group, String service) throws MWWebServiceException {
-		try (Response response = registryTarget.path(group).path(service)
-				.request().get()) {
+		try {
+			Future<Response> futureResponse = registryTarget.path(group).path(service)
+					.request().async().get();
+			Response response = futureResponse.get(TIME_OUT, TimeUnit.SECONDS);
 			checkResponse(response);
-			return response.readEntity(String[].class);
+			String[] result = response.readEntity(String[].class);
+			response.close();
+			return result;
+		} catch (ExecutionException e) {
+			Throwable cause = e.getCause();
+			if (cause instanceof MWWebServiceException) {
+				throw (MWWebServiceException) cause;
+			}
+			throw new MWWebServiceException("Failed to list keys", cause != null ? cause : e);
+		} catch (TimeoutException e) {
+			throw new MWWebServiceException("List keys request timed out", e);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new MWWebServiceException("List keys request interrupted", e);
 		} catch (MWWebServiceException e) {
 			throw e;
 		} catch (Exception e) {
@@ -197,10 +277,25 @@ public class MWRegistryClient extends MWShell {
 	}
 
 	public String getValue(String group, String service, String key) throws MWWebServiceException {
-		try (Response response = registryTarget.path(group).path(service).path(key)
-				.request().get()) {
+		try {
+			Future<Response> futureResponse = registryTarget.path(group).path(service).path(key)
+					.request().async().get();
+			Response response = futureResponse.get(TIME_OUT, TimeUnit.SECONDS);
 			checkResponse(response);
-			return response.readEntity(String.class);
+			String result = response.readEntity(String.class);
+			response.close();
+			return result;
+		} catch (ExecutionException e) {
+			Throwable cause = e.getCause();
+			if (cause instanceof MWWebServiceException) {
+				throw (MWWebServiceException) cause;
+			}
+			throw new MWWebServiceException("Failed to get value", cause != null ? cause : e);
+		} catch (TimeoutException e) {
+			throw new MWWebServiceException("Get value request timed out", e);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new MWWebServiceException("Get value request interrupted", e);
 		} catch (MWWebServiceException e) {
 			throw e;
 		} catch (Exception e) {
@@ -209,11 +304,26 @@ public class MWRegistryClient extends MWShell {
 	}
 
 	public void putValue(String group, String service, String key, String value) throws MWWebServiceException {
-		try (Response response = registryTarget.path(group).path(service).path(key)
-				.request()
-				.header(HttpHeaders.AUTHORIZATION, authHeader)
-				.put(Entity.text(value))) {
+		try {
+			Future<Response> futureResponse = registryTarget.path(group).path(service).path(key)
+					.request()
+					.header(HttpHeaders.AUTHORIZATION, authHeader)
+					.async()
+					.put(Entity.text(value));
+			Response response = futureResponse.get(TIME_OUT, TimeUnit.SECONDS);
 			checkResponse(response);
+			response.close();
+		} catch (ExecutionException e) {
+			Throwable cause = e.getCause();
+			if (cause instanceof MWWebServiceException) {
+				throw (MWWebServiceException) cause;
+			}
+			throw new MWWebServiceException("Failed to put value", cause != null ? cause : e);
+		} catch (TimeoutException e) {
+			throw new MWWebServiceException("Put value request timed out", e);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new MWWebServiceException("Put value request interrupted", e);
 		} catch (MWWebServiceException e) {
 			throw e;
 		} catch (Exception e) {
@@ -222,11 +332,26 @@ public class MWRegistryClient extends MWShell {
 	}
 
 	public void deleteValue(String group, String service, String key) throws MWWebServiceException {
-		try (Response response = registryTarget.path(group).path(service).path(key)
-				.request()
-				.header(HttpHeaders.AUTHORIZATION, authHeader)
-				.delete()) {
+		try {
+			Future<Response> futureResponse = registryTarget.path(group).path(service).path(key)
+					.request()
+					.header(HttpHeaders.AUTHORIZATION, authHeader)
+					.async()
+					.delete();
+			Response response = futureResponse.get(TIME_OUT, TimeUnit.SECONDS);
 			checkResponse(response);
+			response.close();
+		} catch (ExecutionException e) {
+			Throwable cause = e.getCause();
+			if (cause instanceof MWWebServiceException) {
+				throw (MWWebServiceException) cause;
+			}
+			throw new MWWebServiceException("Failed to delete value", cause != null ? cause : e);
+		} catch (TimeoutException e) {
+			throw new MWWebServiceException("Delete value request timed out", e);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new MWWebServiceException("Delete value request interrupted", e);
 		} catch (MWWebServiceException e) {
 			throw e;
 		} catch (Exception e) {
