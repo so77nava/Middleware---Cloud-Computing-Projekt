@@ -18,5 +18,16 @@ public class MWWebServiceClient {
         this.group = group;
     }
 
+    // Liefert die Basis-URL des Facebook-Dienstes für unsere Gruppe.
+    private String getFacebookBaseUrl() throws MWWebServiceException {
+        String base = registry.getValue(group, "facebook", "address");
+        if (base == null || base.isBlank()) {
+            throw new MWWebServiceException(
+                "Keine Facebook-Service-Adresse für Gruppe " + group + " gefunden"
+            );
+        }
+        return base.strip();
+    }
+
     
 }
