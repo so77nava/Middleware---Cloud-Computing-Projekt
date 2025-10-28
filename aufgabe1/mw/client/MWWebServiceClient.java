@@ -1,5 +1,8 @@
 package mw.client;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+
 import javax.ws.rs.client.Client;
 import javax.ws.rs.client.ClientBuilder;
 import javax.ws.rs.client.WebTarget;
@@ -79,6 +82,57 @@ public class MWWebServiceClient {
         } finally {
             if (r != null) r.close();
         }
+    }
+
+    /**
+     * API:
+     *   GET /facebook/search?string=<string>
+     *   Returns: String[]
+     */
+    public String[] search(String string) throws MWWebServiceException {
+        if (string == null || string.isBlank()) {
+            throw new IllegalArgumentException("Suchstring darf nicht leer sein");
+        }
+
+        String baseUrl = getFacebookBaseUrl();
+        String encoded = URLEncoder.encode(string, StandardCharsets.UTF_8);
+
+        String path = "/facebook/search?string=" + encoded;
+        return doGetArray(baseUrl, path);
+    }
+
+    /**
+     * API:
+     *   GET /facebook/names/{id}
+     *   Returns: String
+     */
+    public String getName(String id) throws MWWebServiceException {
+        if (id == null || id.isBlank()) {
+            throw new IllegalArgumentException("id darf nicht leer sein");
+        }
+
+        String baseUrl = getFacebookBaseUrl();
+        String encodedId = URLEncoder.encode(id, StandardCharsets.UTF_8);
+
+        String path = "/facebook/names/" + encodedId;
+        return doGetPlain(baseUrl, path);
+    }
+
+    /**
+     * API:
+     *   GET /facebook/friends/{id}
+     *   Returns: String[]
+     */
+    public String[] getFriends(String id) throws MWWebServiceException {
+        if (id == null || id.isBlank()) {
+            throw new IllegalArgumentException("id darf nicht leer sein");
+        }
+
+        String baseUrl = getFacebookBaseUrl();
+        String encodedId = URLEncoder.encode(id, StandardCharsets.UTF_8);
+
+        String path = "/facebook/friends/" + encodedId;
+        return doGetArray(baseUrl, path);
     }
 
     
