@@ -2,6 +2,9 @@ package mw.client;
 
 import javax.ws.rs.client.Client;
 import javax.ws.rs.client.ClientBuilder;
+import javax.ws.rs.client.WebTarget;
+import javax.ws.rs.core.MediaType;
+import javax.ws.rs.core.Response;
 
 
 public class MWWebServiceClient {
@@ -27,6 +30,55 @@ public class MWWebServiceClient {
             );
         }
         return base.strip();
+    }
+
+    /**
+     * Interne Hilfsfunktion:
+     * Führt einen GET-Request aus, erwartet text/plain und liefert String.
+     */
+    private String doGetPlain(String baseUrl, String pathAndQuery) throws MWWebServiceException {
+        Response r = null;
+        try {
+            WebTarget t = http.target(baseUrl).path(pathAndQuery);
+            r = t.request(MediaType.TEXT_PLAIN_TYPE).get();
+
+            int status = r.getStatus();
+            if (status < 200 || status >= 300) {
+                String body = r.hasEntity() ? r.readEntity(String.class) : "";
+                throw new MWWebServiceException(
+                    "GET " + pathAndQuery + " fehlgeschlagen: HTTP " + status + " / " + body
+                );
+            }
+
+            return r.readEntity(String.class);
+        } finally {
+            if (r != null) r.close();
+        }
+    }
+
+    /**
+     * Interne Hilfsfunktion:
+     * Führt einen GET-Request aus, erwartet application/json und liefert String[].
+     */
+    private String[] doGetArray(String baseUrl, String pathAndQuery) throws MWWebServiceException {
+        Response r = null;
+        try {
+            WebTarget t = http.target(baseUrl).path(pathAndQuery);
+            r = t.request(MediaType.APPLICATION_JSON_TYPE).get();
+
+            int status = r.getStatus();
+            if (status < 200 || status >= 300) {
+                String body = r.hasEntity() ? r.readEntity(String.class) : "";
+                throw new MWWebServiceException(
+                    "GET " + pathAndQuery + " fehlgeschlagen: HTTP " + status + " / " + body
+                );
+            }
+
+            String[] arr = r.readEntity(String[].class);
+            return (arr != null) ? arr : new String[0];
+        } finally {
+            if (r != null) r.close();
+        }
     }
 
     
