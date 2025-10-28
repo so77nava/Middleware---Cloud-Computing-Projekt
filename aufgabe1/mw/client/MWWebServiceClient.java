@@ -2,6 +2,7 @@ package mw.client;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
 import javax.ws.rs.client.Client;
 import javax.ws.rs.client.ClientBuilder;
@@ -10,7 +11,7 @@ import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
 
 
-public class MWWebServiceClient {
+public class MWWebServiceClient extends MWShell{
 
     
     private final Client http;
@@ -133,6 +134,75 @@ public class MWWebServiceClient {
 
         String path = "/facebook/friends/" + encodedId;
         return doGetArray(baseUrl, path);
+    }
+
+    @Override
+    protected boolean processCommand(String[] args) throws MWWebServiceException {
+        switch (args[0]) {
+
+        case "help":
+        case "h":
+            System.out.println("Available commands:\n"
+                + "  help\n"
+                + "  search <string>\n"
+                + "  friends <id>\n"
+                + "  quit"
+            );
+            break;
+
+        case "search":
+            if (args.length < 2)
+                throw new IllegalArgumentException("Usage: search <string>");
+            String query = String.join(" ", Arrays.copyOfRange(args, 1, args.length));
+
+            System.out.println("Suche nach IDs mit Namen, die \"" + query + "\" enthalten...");
+            String[] ids = search(query);
+            for (String id : ids) {
+                try {
+                    String name = getName(id);
+                    System.out.println(id + " → " + name);
+                } catch (MWWebServiceException e) {
+                    System.out.println(id + " → [Name nicht gefunden]");
+                }
+            }
+            System.out.println("Gefundene IDs: " + ids.length);
+            break;
+
+        case "friends":
+            if (args.length < 2)
+                throw new IllegalArgumentException("Usage: friends <id>");
+            String id = args[1];
+
+            System.out.println("Freunde von ID " + id + ":");
+            String[] friends = getFriends(id);
+            for (String fid : friends) {
+                try {
+                    String fname = getName(fid);
+                    System.out.println(fid + " → " + fname);
+                } catch (MWWebServiceException e) {
+                    System.out.println(fid + " → [Name nicht gefunden]");
+                }
+            }
+            System.out.println("Anzahl Freunde: " + friends.length);
+            break;
+
+        case "quit":
+        case "exit":
+        case "x":
+        case "q":
+            return false;
+
+        default:
+            throw new IllegalArgumentException(
+                "Unknown command: " + args[0] + "\nUse \"help\" to list commands");
+        }
+
+        return true;
+    }
+
+    public static void main(String[] args) {
+        MWWebServiceClient ws = new MWWebServiceClient("gruppe-08");
+        ws.shell();
     }
 
     
