@@ -1,17 +1,132 @@
 package mw.client;
 
+import java.util.Objects;
+
+import javax.ws.rs.client.Client;
+import javax.ws.rs.client.ClientBuilder;
+import javax.ws.rs.client.Entity;
+import javax.ws.rs.client.Invocation;
+import javax.ws.rs.client.WebTarget;
+import javax.ws.rs.core.MediaType;
+import javax.ws.rs.core.Response;
+
+
+
 
 public class MWRegistryClient extends MWShell {
+
+	// #############
+    // # INTERNALS #
+    // #############
+
+	//HTTP-CLient (JAX-RS) und Basisadresse der Registry
+	private final Client http;
+	private final String baseUrl;
+
+	//Einfache Auth-Schicht (NONE/BASIC/TOKEN)
+    private enum AuthMode { NONE, BASIC, TOKEN }
+    private final AuthMode authMode;
+    private final String authTokenOrBasic;
+
+	//Standard-Konstruktor – initialisiert HTTP-Client, Basis-URL und Auth-Konfiguration
+    public MWRegistryClient() {
+        this.http = ClientBuilder.newClient();
+		this.baseUrl = "http://i4mw.informatik.uni-erlangen.de:18080";
+        String user = System.getenv("MW_REG_USER");
+        String pass = System.getenv("MW_REG_PASS");
+        String token = System.getenv("MW_REG_TOKEN");
+        if (token != null && !token.isBlank()) {
+            this.authMode = AuthMode.TOKEN;
+            this.authTokenOrBasic = token;
+        } else if (user != null && !user.isBlank() && pass != null) {
+            this.authMode = AuthMode.BASIC;
+            this.authTokenOrBasic = user + ":" + pass;
+        } else {
+            this.authMode = AuthMode.NONE;
+            this.authTokenOrBasic = null;
+        }
+    }
+
+
+
+	//Baut einen schreibenden Request (POST/PUT/DELETE) inkl. Auth-Header auf
+    private Invocation.Builder prepareWriteRequest(WebTarget t) {
+        Invocation.Builder b = t.request(MediaType.TEXT_PLAIN_TYPE);
+        if (authMode == AuthMode.BASIC) {
+            String basic = java.util.Base64.getEncoder().encodeToString(authTokenOrBasic.getBytes());
+            b = b.header("Authorization", "Basic " + basic);
+        } else if (authMode == AuthMode.TOKEN) {
+            b = b.header("X-Auth-Token", authTokenOrBasic);
+        }
+        return b;
+    }
+
+    //Führt GET auf einen JSON-Array-Endpunkt aus und gibt String[]
+    private String[] getAsStringArray(String path) throws MWWebServiceException {
+        Response r = null;
+        try {
+            assertBaseUrl();
+            WebTarget t = http.target(baseUrl).path(path);
+            r = t.request(MediaType.APPLICATION_JSON_TYPE).get();
+            ensureOk(r, "GET " + path);
+            String[] arr = r.readEntity(String[].class);
+            return arr != null ? arr : new String[0];
+        } catch (Exception e) {
+            throw new MWWebServiceException("GET fehlgeschlagen: " + path, e);
+        } finally {
+            if (r != null) r.close();
+        }
+    }
+
+    //Führt GET auf einen text/plain-Endpunkt aus und gibt String
+    private String getAsPlain(String path) throws MWWebServiceException {
+        Response r = null;
+        try {
+            assertBaseUrl();
+            WebTarget t = http.target(baseUrl).path(path);
+            r = t.request(MediaType.TEXT_PLAIN_TYPE).get();
+            ensureOk(r, "GET " + path);
+            return r.readEntity(String.class);
+        } catch (Exception e) {
+            throw new MWWebServiceException("GET fehlgeschlagen: " + path, e);
+        } finally {
+            if (r != null) r.close();
+        }
+    }
+
+	//Prüft, ob baseUrl gesetzt ist
+    private void assertBaseUrl() throws MWWebServiceException {
+        if (baseUrl == null || baseUrl.isBlank()) {
+            throw new MWWebServiceException("Registry-Basisadresse ist nicht gesetzt.");
+    	}   
+	}
+
+    //Prüft HTTP-Status und wirft bei Fehlern eine MWWebServiceException
+    private void ensureOk(Response r, String context) throws MWWebServiceException {
+        int status = r.getStatus();
+        if (status < 200 || status >= 300) {
+            String msg = r.hasEntity() ? safeReadBody(r) : ""; //("HTTP " + status);
+            throw new MWWebServiceException(context + " fehlgeschlagen: HTTP " + status + " /response: " + msg);
+        }
+    }
+
+    //Liest Body, ohne bei erneutem Lesen Exceptions zu riskieren
+    private String safeReadBody(Response r) {
+        try { return r.readEntity(String.class); }
+        catch (Exception ignore) { return ""; }
+    }
+
+    //URL-encoding für Pfadsegmente
+    private String encode(String s) {
+        return java.net.URLEncoder.encode(s, java.nio.charset.StandardCharsets.UTF_8);
+    }
 
 	// ##########
 	// # GROUPS #
 	// ##########
 
 	public String[] listGroups() throws MWWebServiceException {
-		/*
-		 * TODO: Implement method
-		 */
-		return null;
+		return getAsStringArray("/registry");
 	}
 
 
@@ -20,22 +135,70 @@ public class MWRegistryClient extends MWShell {
 	// ############
 
 	public String[] listServices(String group) throws MWWebServiceException {
-		/*
-		 * TODO: Implement method
-		 */
-		return null;
+		Objects.requireNonNull(group, "group");
+        String path = "/registry/" + encode(group);
+        return getAsStringArray(path);
 	}
 
+
 	public void createService(String group, String service) throws MWWebServiceException {
-		/*
-		 * TODO: Implement method
-		 */
+		Objects.requireNonNull(group, "group");
+		Objects.requireNonNull(service, "service");
+	
+		Response r = null;
+		try {
+			assertBaseUrl();
+	
+			WebTarget t = http.target(baseUrl).path(
+					"/registry/" + encode(group) + "/" + encode(service)
+			);
+	
+			Invocation.Builder b = prepareWriteRequest(t);
+	
+			// PUT ohne Body
+			r = b.put(Entity.entity("", MediaType.TEXT_PLAIN_TYPE));
+	
+			ensureOk(r, "createService");
+	
+		} catch (MWWebServiceException wse) {
+			// Falls ensureOk() schon mit HTTP-Code geworfen hat -> durchreichen!
+			throw wse;
+		} catch (Exception e) {
+			throw new MWWebServiceException(
+					"Fehler bei createService (Client-Fehler): " + e.getMessage(), e
+			);
+		} finally {
+			if (r != null) r.close();
+		}
 	}
 
 	public void deleteService(String group, String service) throws MWWebServiceException {
-		/*
-		 * TODO: Implement method
-		 */
+		Objects.requireNonNull(group, "group");
+		Objects.requireNonNull(service, "service");
+	
+		Response r = null;
+		try {
+			assertBaseUrl();
+	
+			WebTarget t = http.target(baseUrl).path(
+					"/registry/" + encode(group) + "/" + encode(service)
+			);
+	
+			Invocation.Builder b = prepareWriteRequest(t);
+	
+			r = b.delete();
+	
+			ensureOk(r, "deleteService");
+	
+		} catch (MWWebServiceException wse) {
+			throw wse;
+		} catch (Exception e) {
+			throw new MWWebServiceException(
+					"Fehler bei deleteService (Client-Fehler): " + e.getMessage(), e
+			);
+		} finally {
+			if (r != null) r.close();
+		}
 	}
 
 
@@ -44,29 +207,67 @@ public class MWRegistryClient extends MWShell {
 	// ###########
 
 	public String[] listKeys(String group, String service) throws MWWebServiceException {
-		/*
-		 * TODO: Implement method
-		 */
-		return null;
+		Objects.requireNonNull(group, "group");
+        Objects.requireNonNull(service, "service");
+
+        String path = "/registry/" + encode(group) + "/" + encode(service);
+        return getAsStringArray(path);
 	}
 
 	public String getValue(String group, String service, String key) throws MWWebServiceException {
-		/*
-		 * TODO: Implement method
-		 */
-		return null;
+		Objects.requireNonNull(group, "group");
+        Objects.requireNonNull(service, "service");
+        Objects.requireNonNull(key, "key");
+
+        String path = "/registry/" + encode(group) + "/" + encode(service) + "/" + encode(key);
+        return getAsPlain(path);
 	}
 
 	public void putValue(String group, String service, String key, String value) throws MWWebServiceException {
-		/*
-		 * TODO: Implement method
-		 */
+		Objects.requireNonNull(group, "group");
+        Objects.requireNonNull(service, "service");
+        Objects.requireNonNull(key, "key");
+        Objects.requireNonNull(value, "value");
+
+        Response r = null;
+        try {
+            assertBaseUrl();
+            WebTarget t = http.target(baseUrl).path(
+                    "/registry/" + encode(group) + "/" + encode(service) + "/" + encode(key)
+            );
+
+            Invocation.Builder b = prepareWriteRequest(t);
+
+            
+            r = b.put(Entity.entity(value, MediaType.TEXT_PLAIN_TYPE));
+            ensureOk(r, "putValue");
+        } catch (Exception e) {
+            throw new MWWebServiceException("Fehler bei putValue", e);
+        } finally {
+            if (r != null) r.close();
+        }
 	}
 
 	public void deleteValue(String group, String service, String key) throws MWWebServiceException {
-		/*
-		 * TODO: Implement method
-		 */
+		Objects.requireNonNull(group, "group");
+        Objects.requireNonNull(service, "service");
+        Objects.requireNonNull(key, "key");
+
+        Response r = null;
+        try {
+            assertBaseUrl();
+            WebTarget t = http.target(baseUrl).path(
+                    "/registry/" + encode(group) + "/" + encode(service) + "/" + encode(key)
+            );
+
+            Invocation.Builder b = prepareWriteRequest(t);
+            r = b.delete();
+            ensureOk(r, "deleteValue");
+        } catch (Exception e) {
+            throw new MWWebServiceException("Fehler bei deleteValue", e);
+        } finally {
+            if (r != null) r.close();
+        }
 	}
 
 
