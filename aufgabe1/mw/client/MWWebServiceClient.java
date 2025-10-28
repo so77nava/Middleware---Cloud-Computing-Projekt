@@ -98,7 +98,7 @@ public class MWWebServiceClient extends MWShell{
         String baseUrl = getFacebookBaseUrl();
         String encoded = URLEncoder.encode(string, StandardCharsets.UTF_8);
 
-        String path = "/facebook/search?string=" + encoded;
+        String path = "/search?string=" + encoded;
         return doGetArray(baseUrl, path);
     }
 
@@ -115,7 +115,7 @@ public class MWWebServiceClient extends MWShell{
         String baseUrl = getFacebookBaseUrl();
         String encodedId = URLEncoder.encode(id, StandardCharsets.UTF_8);
 
-        String path = "/facebook/names/" + encodedId;
+        String path = "/names/" + encodedId;
         return doGetPlain(baseUrl, path);
     }
 
@@ -132,7 +132,7 @@ public class MWWebServiceClient extends MWShell{
         String baseUrl = getFacebookBaseUrl();
         String encodedId = URLEncoder.encode(id, StandardCharsets.UTF_8);
 
-        String path = "/facebook/friends/" + encodedId;
+        String path = "/friends/" + encodedId;
         return doGetArray(baseUrl, path);
     }
 
@@ -201,7 +201,7 @@ public class MWWebServiceClient extends MWShell{
     }
 
     public static void main(String[] args) {
-        MWWebServiceClient ws = new MWWebServiceClient("gruppe-08");
+        MWWebServiceClient ws = new MWWebServiceClient("i4");
         ws.shell();
     }
 
