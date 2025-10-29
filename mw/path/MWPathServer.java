@@ -1,9 +1,12 @@
 package mw.path;
 
+import mw.client.MWRegistryClient;
 import mw.client.MWWebServiceClient;
 import mw.client.MWWebServiceException;
 
 import java.net.URI;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -84,11 +87,21 @@ public class MWPathServer {
 			System.out.println("Web service error: " + e.getMessage());
 			return Response.serverError().build();
 		}
-		return Response.ok(path.path).build();
+		return Response.ok(path.toString()).build();
 	}
 
 	public static void main(String[] args) {
 		URI uri = UriBuilder.fromUri("http://[::]/").port(12345).build();
+		try {
+			MWRegistryClient registry = new MWRegistryClient();
+			String ip = InetAddress.getLocalHost().getHostAddress().toString();
+			System.out.println("Server IP:" + ip);
+			registry.putValue("gruppe8", "path-nick", "address", ip);
+		} catch (UnknownHostException e)  {
+			System.out.println("Failed to get server IP");
+		} catch (MWWebServiceException e) {
+			System.out.println("Failed to set value in registry: " + e.getMessage());
+		}
 		ResourceConfig config = new ResourceConfig(MWPathServer.class);
 		GrizzlyHttpServerFactory.createHttpServer(uri, config);
 	}
