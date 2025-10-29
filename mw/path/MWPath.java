@@ -7,6 +7,8 @@ public class MWPath {
 	public int numberOfIDs;
 	public int numberOfCalls;
 
+	public MWPath() {}
+
 	public MWPath(String[] path, int numberOfIDs, int numberOfCalls) {
 		this.path = path;
 		this.numberOfIDs = numberOfIDs;

@@ -149,7 +149,7 @@ public class MWPathServer {
 			System.out.println("Web service error: " + e.getMessage());
 			return Response.serverError().build();
 		}
-		return Response.ok(path.toString()).build();
+		return Response.ok(path).build();
 	}
 
 	public static void main(String[] args) {
