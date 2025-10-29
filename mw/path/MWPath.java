@@ -3,9 +3,9 @@ package mw.path;
 import java.util.Arrays;
 
 public class MWPath {
-	String[] path;
-	int numberOfIDs;
-	int numberOfCalls;
+	public String[] path;
+	public int numberOfIDs;
+	public int numberOfCalls;
 
 	public MWPath(String[] path, int numberOfIDs, int numberOfCalls) {
 		this.path = path;

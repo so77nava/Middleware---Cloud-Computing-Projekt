@@ -72,13 +72,75 @@ public class MWPathServer {
 		return ret;
 	}
 
+	// this does less API calls
+	private MWPath collectPathOptimized(String startId, String endId) throws MWWebServiceException {
+		MWWebServiceClient client = new MWWebServiceClient();
+		HashMap<String, Collection<String>> friendships = new HashMap<>();
+
+		HashSet<String> frontStart = new HashSet<>();
+		frontStart.add(startId);
+		HashSet<String> frontEnd = new HashSet<>();
+		frontEnd.add(endId);
+		int i;
+		for(i = 1; true; i++) {
+			// Setup argument list for API call
+			ArrayList<String> combinedFront = new ArrayList<>(frontStart);
+			combinedFront.addAll(frontEnd);
+			String[] arr = (String[]) combinedFront.toArray(new String[0]);
+
+			Map<String, ArrayList<String>> friendmap = client.getFriends(arr);
+
+			HashSet<String> newFrontStart = new HashSet<>();
+			HashSet<String> newFrontEnd = new HashSet<>();
+			for(Map.Entry<String, ArrayList<String>> entry : friendmap.entrySet()) {
+				String key = entry.getKey();
+				ArrayList<String> value = entry.getValue();
+
+				// If we already had this node, skip it to avoid loops
+				if (friendships.putIfAbsent(key, value) == null) {
+					// Add new friend to respective front
+					if (frontStart.contains(key)) {
+						newFrontStart.addAll(value);
+					} else if (frontEnd.contains(key)) {
+						newFrontEnd.addAll(value);
+					} else {
+						System.out.println("UNEXPECTED key!");
+					}
+				}
+			}
+			frontStart = newFrontStart;
+			frontEnd = newFrontEnd;
+
+			// no new friends => We visited all reachable nodes, no path possible
+			if (frontStart.isEmpty() && frontEnd.isEmpty()) return null;
+
+			// check intersection of fronts, if there is one we are done
+			HashSet<String> copy = new HashSet<>(frontStart);
+			copy.retainAll(frontEnd);
+			if (copy.size() != 0) {
+				break;
+			}
+		}
+		String[] path = MWDijkstra.getShortestPath(startId, endId, friendships);
+		client.close();
+		MWPath ret = new MWPath(path, friendships.size(), i);
+		return ret;
+	}
+
 	@GET
 	@Path("{startID}/{endID}")
 	public Response getPath(@PathParam("startID") String startID, @PathParam("endID") String endID, @QueryParam("batching") Boolean batching) {
 		if (batching == null) batching = false;
 		MWPath path;
 		try {
-			path = collectPath(startID, endID, batching);
+			long startTime = System.nanoTime(); 
+			if (batching) {
+				path = collectPathOptimized(startID, endID);
+			} else {
+				path = collectPath(startID, endID, batching);
+			}
+			long time = (System.nanoTime() - startTime)/1000/1000;
+			System.out.println("Time (ms) used for path construction: " + time);
 		} catch (MWWebServiceException e) {
 			System.out.println("Web service error: " + e.getMessage());
 			return Response.serverError().build();
@@ -96,7 +158,7 @@ public class MWPathServer {
 			MWRegistryClient registry = new MWRegistryClient();
 			String ip = InetAddress.getLocalHost().getHostAddress().toString();
 			System.out.println("Server IP:" + ip);
-			registry.putValue("gruppe8", "path-nick", "address", ip);
+			registry.putValue("gruppe8", "path-nick", "address", String.format("http://%s:12345/path", ip));
 		} catch (UnknownHostException e)  {
 			System.out.println("Failed to get server IP");
 		} catch (MWWebServiceException e) {

@@ -3,18 +3,21 @@ package mw.client;
 import java.io.BufferedReader;
 import java.io.FileReader;
 import java.io.IOException;
+import java.util.Base64;
 
 import javax.ws.rs.client.Client;
 import javax.ws.rs.client.ClientBuilder;
 import javax.ws.rs.client.Entity;
 import javax.ws.rs.client.WebTarget;
 import javax.ws.rs.core.MediaType;
+import javax.ws.rs.core.HttpHeaders;
 import javax.ws.rs.core.Response;
 
 public class MWRegistryClient extends MWShell {
 
 	private WebTarget registryTarget = null;
 	private Client client;
+	private String authHeader = "";
 
 	private WebTarget getTarget() throws MWWebServiceException {
 		if (registryTarget != null) {
@@ -28,11 +31,33 @@ public class MWRegistryClient extends MWShell {
 		}
 		this.client = ClientBuilder.newClient();
 		this.registryTarget = this.client.target(registryAddress);
+
+		try (BufferedReader br = new BufferedReader(new FileReader("registry-login"))) {
+			String auth = br.readLine();
+			this.authHeader = "Basic " + Base64.getEncoder().encodeToString(auth.getBytes());
+		} catch (IOException e) {
+			System.out.println("Could not read registry credentials");
+		}
+
 		return this.registryTarget;
 	}
 
 	public void close() {
 		this.client.close();
+	}
+
+	private <T> T doGetPut(WebTarget target, Entity<?> putEntity, Class<T> responseType) throws MWWebServiceException {
+		var reqBuilder = target.request().header(HttpHeaders.AUTHORIZATION, this.authHeader);
+		Response resp = (putEntity == null) ? reqBuilder.get() : reqBuilder.put(putEntity);
+		try {
+			if (resp.getStatus() != 200) {
+				throw new MWWebServiceException(resp.getStatus() + " " + resp.getStatusInfo());
+			}
+			if (responseType == null) return null;
+			else return resp.readEntity(responseType);
+		} finally {
+			resp.close();
+		}
 	}
 
 	// ##########
@@ -41,11 +66,7 @@ public class MWRegistryClient extends MWShell {
 
 	public String[] listGroups() throws MWWebServiceException {
 		WebTarget target = getTarget().path("");
-		Response resp = target.request().get();
-		if (resp.getStatus() != 200) throw new MWWebServiceException(resp.getStatus() + " " + resp.getStatusInfo());
-		String[] ret = resp.readEntity(String[].class);
-		resp.close();
-		return ret;
+		return doGetPut(target, null, String[].class);
 	}
 
 
@@ -55,18 +76,12 @@ public class MWRegistryClient extends MWShell {
 
 	public String[] listServices(String group) throws MWWebServiceException {
 		WebTarget target = getTarget().path(group);
-		Response resp = target.request().get();
-		if (resp.getStatus() != 200) throw new MWWebServiceException(resp.getStatus() + " " + resp.getStatusInfo());
-		String[] ret = resp.readEntity(String[].class);
-		resp.close();
-		return ret;
+		return doGetPut(target, null, String[].class);
 	}
 
 	public void createService(String group, String service) throws MWWebServiceException {
 		WebTarget target = getTarget().path(group).path(service);
-		Response resp = target.request().put(Entity.text(""));
-		if (resp.getStatus() != 200) throw new MWWebServiceException(resp.getStatus() + " " + resp.getStatusInfo());
-		resp.close();
+		doGetPut(target, Entity.text(""), null);
 	}
 
 	public void deleteService(String group, String service) throws MWWebServiceException {
@@ -83,33 +98,22 @@ public class MWRegistryClient extends MWShell {
 
 	public String[] listKeys(String group, String service) throws MWWebServiceException {
 		WebTarget target = getTarget().path(group).path(service);
-		Response resp = target.request().get();
-		if (resp.getStatus() != 200) throw new MWWebServiceException(resp.getStatus() + " " + resp.getStatusInfo());
-		String[] ret = resp.readEntity(String[].class);
-		resp.close();
-		return ret;
+		return doGetPut(target, null, String[].class);
 	}
 
 	public String getValue(String group, String service, String key) throws MWWebServiceException {
 		WebTarget target = getTarget().path(group).path(service).path(key);
-		Response resp = target.request().get();
-		if (resp.getStatus() != 200) throw new MWWebServiceException(resp.getStatus() + " " + resp.getStatusInfo());
-		String ret = resp.readEntity(String.class);
-		resp.close();
-		return ret;
+		return doGetPut(target, null, String.class);
 	}
 
 	public void putValue(String group, String service, String key, String value) throws MWWebServiceException {
 		WebTarget target = getTarget().path(group).path(service).path(key);
-		Response resp = target.request().put(Entity.text(value));
-		if (resp.getStatus() != 200) throw new MWWebServiceException(resp.getStatus() + " " + resp.getStatusInfo());
-		resp.close();
+		doGetPut(target, Entity.text(value), null);
 	}
 
 	public void deleteValue(String group, String service, String key) throws MWWebServiceException {
 		WebTarget target = getTarget().path(group).path(service).path(key);
-		Response resp = target.request()
-							.delete();
+		Response resp = target.request().delete();
 		if (resp.getStatus() != 200) throw new MWWebServiceException(resp.getStatus() + " " + resp.getStatusInfo());
 		resp.close();
 	}
