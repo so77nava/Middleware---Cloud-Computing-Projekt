@@ -1,0 +1,30 @@
+{
+    "java.project.referencedLibraries": [
+        "lib/**/*.jar",
+        "aufgabe1/jaxrs-ri-2.45/activation-1.1.1.jar",
+        "aufgabe1/jaxrs-ri-2.45/aopalliance-repackaged-2.6.1.jar",
+        "aufgabe1/jaxrs-ri-2.45/grizzly-framework-2.4.4.jar",
+        "aufgabe1/jaxrs-ri-2.45/grizzly-http-2.4.4.jar",
+        "aufgabe1/jaxrs-ri-2.45/grizzly-http-server-2.4.4.jar",
+        "aufgabe1/jaxrs-ri-2.45/hk2-api-2.6.1.jar",
+        "aufgabe1/jaxrs-ri-2.45/hk2-locator-2.6.1.jar",
+        "aufgabe1/jaxrs-ri-2.45/hk2-utils-2.6.1.jar",
+        "aufgabe1/jaxrs-ri-2.45/jakarta.annotation-api-1.3.5.jar",
+        "aufgabe1/jaxrs-ri-2.45/jakarta.inject-2.6.1.jar",
+        "aufgabe1/jaxrs-ri-2.45/jakarta.json.bind-api-1.0.2.jar",
+        "aufgabe1/jaxrs-ri-2.45/jakarta.json-1.1.6.jar",
+        "aufgabe1/jaxrs-ri-2.45/jakarta.json-1.1.6-module.jar",
+        "aufgabe1/jaxrs-ri-2.45/jakarta.json-api-1.1.6.jar",
+        "aufgabe1/jaxrs-ri-2.45/jakarta.validation-api-2.0.2.jar",
+        "aufgabe1/jaxrs-ri-2.45/jakarta.ws.rs-api-2.1.6.jar",
+        "aufgabe1/jaxrs-ri-2.45/javassist-3.30.2-GA.jar",
+        "aufgabe1/jaxrs-ri-2.45/jersey-client-2.45.jar",
+        "aufgabe1/jaxrs-ri-2.45/jersey-common-2.45.jar",
+        "aufgabe1/jaxrs-ri-2.45/jersey-container-grizzly2-http-2.45.jar",
+        "aufgabe1/jaxrs-ri-2.45/jersey-hk2-2.45.jar",
+        "aufgabe1/jaxrs-ri-2.45/jersey-media-json-binding-2.45.jar",
+        "aufgabe1/jaxrs-ri-2.45/jersey-server-2.45.jar",
+        "aufgabe1/jaxrs-ri-2.45/osgi-resource-locator-1.0.3.jar",
+        "aufgabe1/jaxrs-ri-2.45/yasson-1.0.11.jar"
+    ]
+}

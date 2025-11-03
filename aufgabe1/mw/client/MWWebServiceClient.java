@@ -1,7 +1,5 @@
 package mw.client;
 
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 import javax.ws.rs.client.Client;
@@ -68,6 +66,7 @@ public class MWWebServiceClient extends MWShell{
         Response r = null;
         try {
             WebTarget t = http.target(baseUrl).path(pathAndQuery);
+            System.out.println("DEBUG URL: " + t.getUri());
             r = t.request(MediaType.APPLICATION_JSON_TYPE).get();
 
             int status = r.getStatus();
@@ -91,16 +90,30 @@ public class MWWebServiceClient extends MWShell{
      *   Returns: String[]
      */
     public String[] search(String string) throws MWWebServiceException {
-        if (string == null || string.isBlank()) {
+        if (string == null || string.isBlank())
             throw new IllegalArgumentException("Suchstring darf nicht leer sein");
+    
+        String base = getFacebookBaseUrl(); 
+        Response r = null;
+        try {
+            WebTarget t = http.target(base)
+                              .path("search")              
+                              .queryParam("string", string); 
+    
+            r = t.request(MediaType.APPLICATION_JSON_TYPE).get();
+            int s = r.getStatus();
+            if (s < 200 || s >= 300) {
+                String body = r.hasEntity() ? r.readEntity(String.class) : "";
+                throw new MWWebServiceException("GET /search?string=" + string
+                        + " fehlgeschlagen: HTTP " + s + " / " + body);
+            }
+            String[] arr = r.readEntity(String[].class);
+            return (arr != null) ? arr : new String[0];
+        } finally {
+            if (r != null) r.close();
         }
-
-        String baseUrl = getFacebookBaseUrl();
-        String encoded = URLEncoder.encode(string, StandardCharsets.UTF_8);
-
-        String path = "/search?string=" + encoded;
-        return doGetArray(baseUrl, path);
     }
+    
 
     /**
      * API:
@@ -108,16 +121,28 @@ public class MWWebServiceClient extends MWShell{
      *   Returns: String
      */
     public String getName(String id) throws MWWebServiceException {
-        if (id == null || id.isBlank()) {
+        if (id == null || id.isBlank())
             throw new IllegalArgumentException("id darf nicht leer sein");
+    
+        String base = getFacebookBaseUrl();
+        Response r = null;
+        try {
+            WebTarget t = http.target(base)
+                              .path("names")
+                              .path(id); // path() encodiert selbst
+            r = t.request(MediaType.TEXT_PLAIN_TYPE).get();
+            int s = r.getStatus();
+            if (s < 200 || s >= 300) {
+                String body = r.hasEntity() ? r.readEntity(String.class) : "";
+                throw new MWWebServiceException("GET /names/" + id
+                        + " fehlgeschlagen: HTTP " + s + " / " + body);
+            }
+            return r.readEntity(String.class);
+        } finally {
+            if (r != null) r.close();
         }
-
-        String baseUrl = getFacebookBaseUrl();
-        String encodedId = URLEncoder.encode(id, StandardCharsets.UTF_8);
-
-        String path = "/names/" + encodedId;
-        return doGetPlain(baseUrl, path);
     }
+    
 
     /**
      * API:
@@ -125,16 +150,29 @@ public class MWWebServiceClient extends MWShell{
      *   Returns: String[]
      */
     public String[] getFriends(String id) throws MWWebServiceException {
-        if (id == null || id.isBlank()) {
+        if (id == null || id.isBlank())
             throw new IllegalArgumentException("id darf nicht leer sein");
+    
+        String base = getFacebookBaseUrl();
+        Response r = null;
+        try {
+            WebTarget t = http.target(base)
+                              .path("friends")
+                              .path(id);
+            r = t.request(MediaType.APPLICATION_JSON_TYPE).get();
+            int s = r.getStatus();
+            if (s < 200 || s >= 300) {
+                String body = r.hasEntity() ? r.readEntity(String.class) : "";
+                throw new MWWebServiceException("GET /friends/" + id
+                        + " fehlgeschlagen: HTTP " + s + " / " + body);
+            }
+            String[] arr = r.readEntity(String[].class);
+            return (arr != null) ? arr : new String[0];
+        } finally {
+            if (r != null) r.close();
         }
-
-        String baseUrl = getFacebookBaseUrl();
-        String encodedId = URLEncoder.encode(id, StandardCharsets.UTF_8);
-
-        String path = "/friends/" + encodedId;
-        return doGetArray(baseUrl, path);
     }
+    
 
     @Override
     protected boolean processCommand(String[] args) throws MWWebServiceException {
