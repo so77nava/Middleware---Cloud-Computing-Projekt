@@ -65,7 +65,6 @@ public class MWRegistryClient extends MWShell {
     private String[] getAsStringArray(String path) throws MWWebServiceException {
         Response r = null;
         try {
-            assertBaseUrl();
             WebTarget t = http.target(baseUrl).path(path);
             r = t.request(MediaType.APPLICATION_JSON_TYPE).get();
             ensureOk(r, "GET " + path);
@@ -82,7 +81,6 @@ public class MWRegistryClient extends MWShell {
     private String getAsPlain(String path) throws MWWebServiceException {
         Response r = null;
         try {
-            assertBaseUrl();
             WebTarget t = http.target(baseUrl).path(path);
             r = t.request(MediaType.TEXT_PLAIN_TYPE).get();
             ensureOk(r, "GET " + path);
@@ -94,12 +92,6 @@ public class MWRegistryClient extends MWShell {
         }
     }
 
-	//Prüft, ob baseUrl gesetzt ist
-    private void assertBaseUrl() throws MWWebServiceException {
-        if (baseUrl == null || baseUrl.isBlank()) {
-            throw new MWWebServiceException("Registry-Basisadresse ist nicht gesetzt.");
-    	}   
-	}
 
     //Prüft HTTP-Status und wirft bei Fehlern eine MWWebServiceException
     private void ensureOk(Response r, String context) throws MWWebServiceException {
@@ -147,7 +139,6 @@ public class MWRegistryClient extends MWShell {
 	
 		Response r = null;
 		try {
-			assertBaseUrl();
 	
 			WebTarget t = http.target(baseUrl).path(
 					"/registry/" + encode(group) + "/" + encode(service)
@@ -178,7 +169,6 @@ public class MWRegistryClient extends MWShell {
 	
 		Response r = null;
 		try {
-			assertBaseUrl();
 	
 			WebTarget t = http.target(baseUrl).path(
 					"/registry/" + encode(group) + "/" + encode(service)
@@ -231,7 +221,6 @@ public class MWRegistryClient extends MWShell {
 
         Response r = null;
         try {
-            assertBaseUrl();
             WebTarget t = http.target(baseUrl).path(
                     "/registry/" + encode(group) + "/" + encode(service) + "/" + encode(key)
             );
@@ -255,7 +244,6 @@ public class MWRegistryClient extends MWShell {
 
         Response r = null;
         try {
-            assertBaseUrl();
             WebTarget t = http.target(baseUrl).path(
                     "/registry/" + encode(group) + "/" + encode(service) + "/" + encode(key)
             );

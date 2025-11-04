@@ -43,7 +43,7 @@ public class MWWebServiceClient extends MWShell{
      * Interne Hilfsfunktion:
      * Führt einen GET-Request aus, erwartet text/plain und liefert String.
      */
-    private String doGetPlain(String baseUrl, String pathAndQuery) throws MWWebServiceException {
+    /*private String doGetPlain(String baseUrl, String pathAndQuery) throws MWWebServiceException {
         Response r = null;
         try {
             WebTarget t = http.target(baseUrl).path(pathAndQuery);
@@ -67,7 +67,7 @@ public class MWWebServiceClient extends MWShell{
      * Interne Hilfsfunktion:
      * Führt einen GET-Request aus, erwartet application/json und liefert String[].
      */
-    private String[] doGetArray(String baseUrl, String pathAndQuery) throws MWWebServiceException {
+    /*private String[] doGetArray(String baseUrl, String pathAndQuery) throws MWWebServiceException {
         Response r = null;
         try {
             WebTarget t = http.target(baseUrl).path(pathAndQuery);
@@ -87,8 +87,9 @@ public class MWWebServiceClient extends MWShell{
         } finally {
             if (r != null) r.close();
         }
-    }
+    }*/
 
+    // Liefert die Basis-URL des Path-Servers
     private String getPathBaseUrl() throws MWWebServiceException {
         String base = registry.getValue(myGroupForPath, "path", "address"); // z.B. http://localhost:18081/path
         if (base == null || base.isBlank()) {
@@ -116,7 +117,7 @@ public class MWWebServiceClient extends MWShell{
         }
     }
 
-    // Extrahiert das String[] 'path' aus der JSON-Antwort OHNE DTO (einfacher Parser)
+    // Extrahiert das String[] 'path' aus der JSON-Antwort
     private String[] parsePathIds(String json) {
         if (json == null || json.isEmpty()) return new String[0];
 
@@ -167,7 +168,7 @@ public class MWWebServiceClient extends MWShell{
                 throw new MWWebServiceException("GET /search?string=" + string
                         + " fehlgeschlagen: HTTP " + s + " / " + body);
             }
-            String[] arr = r.readEntity(String[].class);
+            String[] arr = r.readEntity(String[].class); //Bei Erfolg wird der JSON-Body als String[] zurückgegeben
             return (arr != null) ? arr : new String[0];
         } finally {
             if (r != null) r.close();
