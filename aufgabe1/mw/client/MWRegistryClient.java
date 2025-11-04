@@ -1,492 +1,380 @@
 package mw.client;
 
+import java.util.Objects;
+
 import javax.ws.rs.client.Client;
 import javax.ws.rs.client.ClientBuilder;
 import javax.ws.rs.client.Entity;
+import javax.ws.rs.client.Invocation;
 import javax.ws.rs.client.WebTarget;
-
-
-import javax.ws.rs.core.HttpHeaders;
+import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.util.Base64;
-import java.util.List;
-import java.util.concurrent.Future;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
+
+
+
 
 public class MWRegistryClient extends MWShell {
 
-	private static final String RESET = "\u001B[0m";
-	private static final String BOLD = "\u001B[1m";
-	private static final String GREEN = "\u001B[32m";
-	private static final String BLUE = "\u001B[34m";
-	private static final String CYAN = "\u001B[36m";
-	private static final String YELLOW = "\u001B[33m";
-	private static final String GRAY = "\u001B[90m";
-	private final int TIME_OUT = 120;
+    // #############
+    // # INTERNALS #
+    // #############
 
-	private final WebTarget registryTarget;
-	private final String authHeader;
 
-	public MWRegistryClient() {
-		Client client = ClientBuilder.newClient();
+    private final Client http;
+    private final String baseUrl;
 
-		String registryAddress = readRegistryAddress();
-		this.registryTarget = client.target(registryAddress);
 
-		String[] credentials = readCredentials();
-		String auth = credentials[0] + ":" + credentials[1];
-		this.authHeader = "Basic " + Base64.getEncoder().encodeToString(auth.getBytes());
-	}
+    private enum AuthMode { NONE, BASIC, TOKEN }
+    private final AuthMode authMode;
+    private final String authTokenOrBasic;
 
-	private String readRegistryAddress() {
-		try {
-			java.nio.file.Path filePath = findFileInParentDirs("registry.address");
-			return Files.readAllLines(filePath).get(0).trim();
-		} catch (IOException e) {
-			throw new RuntimeException("Failed to read registry.address", e);
-		}
-	}
-
-	private String[] readCredentials() {
-		try {
-			java.nio.file.Path filePath = findFileInParentDirs("credentials.txt");
-			String[] credentials = new String[2];
-			for (String line : Files.readAllLines(filePath)) {
-				if (line.startsWith("Login:")) {
-					credentials[0] = line.substring(6).trim();
-				} else if (line.startsWith("Password:")) {
-					credentials[1] = line.substring(9).trim();
-				}
-			}
-			return credentials;
-		} catch (IOException e) {
-			throw new RuntimeException("Failed to read credentials.txt", e);
-		}
-	}
-
-	private java.nio.file.Path findFileInParentDirs(String fileName) {
-        Path path = Paths.get("");
-		java.nio.file.Path rootDir = path.toAbsolutePath();
-
-		while (rootDir != null && !rootDir.getFileName().toString().equals("MWProject")) {
-			rootDir = rootDir.getParent();
-		}
-		if (rootDir == null) {
-			throw new RuntimeException("MWProject directory not found in path");
-		}
-        java.nio.file.Path filePath = getFileInDir(rootDir, fileName);
-        if(filePath == null) {
-            throw new RuntimeException("File " + fileName + " not found in root  directory MWProject/");
+    public MWRegistryClient() {
+        this.http = ClientBuilder.newClient();
+        this.baseUrl = "http://i4mw.informatik.uni-erlangen.de:18080";
+        String user = System.getenv("MW_REG_USER");
+        String pass = System.getenv("MW_REG_PASS");
+        String token = System.getenv("MW_REG_TOKEN");
+        if (token != null && !token.isBlank()) {
+            this.authMode = AuthMode.TOKEN;
+            this.authTokenOrBasic = token;
+        } else if (user != null && !user.isBlank() && pass != null) {
+            this.authMode = AuthMode.BASIC;
+            this.authTokenOrBasic = user + ":" + pass;
+        } else {
+            this.authMode = AuthMode.NONE;
+            this.authTokenOrBasic = null;
         }
-        return filePath;
-	}
-
-    private java.nio.file.Path getFileInDir(java.nio.file.Path dir,String fileName) {
-        java.nio.file.Path candidate = dir.resolve(fileName);
-        if(Files.exists(candidate)) {
-            return candidate;
-        }
-        List<Path> childDirectories;
-        try (java.util.stream.Stream<Path> stream = Files.list(dir)) {
-            childDirectories = stream.toList();
-        } catch (IOException e) {
-            throw new RuntimeException(e);
-        }
-        if(childDirectories.isEmpty()) {
-            return null;
-        }
-        for(java.nio.file.Path child : childDirectories) {
-            if(!Files.isDirectory(child)) {
-                continue;
-            }
-            java.nio.file.Path result = getFileInDir(child, fileName);
-            if(result != null ) {
-                return result;
-            }
-        }
-        return null;
     }
 
-	private void checkResponse(Response response) throws MWWebServiceException {
-		int status = response.getStatus();
-		if (status >= 200 && status < 300) return;
-
-		String message = "HTTP " + status;
-		try {
-			String body = response.readEntity(String.class);
-			if (body != null && !body.isEmpty()) {
-				message += ": " + body;
-			}
-		} catch (Exception e) {
-			// Ignore if body cannot be read
-		}
-		throw new MWWebServiceException(message);
-	}
-
-	// ##########
-	// # GROUPS #
-	// ##########
-
-	public String[] listGroups() throws MWWebServiceException {
-		try {
-			Future<Response> futureResponse = registryTarget.request().async().get();
-			Response response = futureResponse.get(TIME_OUT, TimeUnit.SECONDS);
-			checkResponse(response);
-			String[] result = response.readEntity(String[].class);
-			response.close();
-			return result;
-		} catch (ExecutionException e) {
-			Throwable cause = e.getCause();
-			if (cause instanceof MWWebServiceException) {
-				throw (MWWebServiceException) cause;
-			}
-			throw new MWWebServiceException("Failed to list groups", cause != null ? cause : e);
-		} catch (TimeoutException e) {
-			throw new MWWebServiceException("List groups request timed out", e);
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			throw new MWWebServiceException("List groups request interrupted", e);
-		} catch (MWWebServiceException e) {
-			throw e;
-		} catch (Exception e) {
-			throw new MWWebServiceException("Failed to list groups", e);
-		}
-	}
-
-	// ############
-	// # SERVICES #
-	// ############
-
-	public String[] listServices(String group) throws MWWebServiceException {
-		try {
-			Future<Response> futureResponse = registryTarget.path(group).request().async().get();
-			Response response = futureResponse.get(TIME_OUT, TimeUnit.SECONDS);
-			checkResponse(response);
-			String[] result = response.readEntity(String[].class);
-			response.close();
-			return result;
-		} catch (ExecutionException e) {
-			Throwable cause = e.getCause();
-			if (cause instanceof MWWebServiceException) {
-				throw (MWWebServiceException) cause;
-			}
-			throw new MWWebServiceException("Failed to list services", cause != null ? cause : e);
-		} catch (TimeoutException e) {
-			throw new MWWebServiceException("List services request timed out", e);
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			throw new MWWebServiceException("List services request interrupted", e);
-		} catch (MWWebServiceException e) {
-			throw e;
-		} catch (Exception e) {
-			throw new MWWebServiceException("Failed to list services", e);
-		}
-	}
-
-	public void createService(String group, String service) throws MWWebServiceException {
-		try {
-			Future<Response> futureResponse = registryTarget.path(group).path(service)
-					.request()
-					.header(HttpHeaders.AUTHORIZATION, authHeader)
-					.async()
-					.put(Entity.text(""));
-			Response response = futureResponse.get(TIME_OUT, TimeUnit.SECONDS);
-			checkResponse(response);
-			response.close();
-		} catch (ExecutionException e) {
-			Throwable cause = e.getCause();
-			if (cause instanceof MWWebServiceException) {
-				throw (MWWebServiceException) cause;
-			}
-			throw new MWWebServiceException("Failed to create service", cause != null ? cause : e);
-		} catch (TimeoutException e) {
-			throw new MWWebServiceException("Create service request timed out", e);
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			throw new MWWebServiceException("Create service request interrupted", e);
-		} catch (MWWebServiceException e) {
-			throw e;
-		} catch (Exception e) {
-			throw new MWWebServiceException("Failed to create service", e);
-		}
-	}
-
-	public void deleteService(String group, String service) throws MWWebServiceException {
-		try {
-			Future<Response> futureResponse = registryTarget.path(group).path(service)
-					.request()
-					.header(HttpHeaders.AUTHORIZATION, authHeader)
-					.async()
-					.delete();
-			Response response = futureResponse.get(TIME_OUT, TimeUnit.SECONDS);
-			checkResponse(response);
-			response.close();
-		} catch (ExecutionException e) {
-			Throwable cause = e.getCause();
-			if (cause instanceof MWWebServiceException) {
-				throw (MWWebServiceException) cause;
-			}
-			throw new MWWebServiceException("Failed to delete service", cause != null ? cause : e);
-		} catch (TimeoutException e) {
-			throw new MWWebServiceException("Delete service request timed out", e);
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			throw new MWWebServiceException("Delete service request interrupted", e);
-		} catch (MWWebServiceException e) {
-			throw e;
-		} catch (Exception e) {
-			throw new MWWebServiceException("Failed to delete service", e);
-		}
-	}
-
-	// ###########
-	// # ENTRIES #
-	// ###########
-
-	public String[] listKeys(String group, String service) throws MWWebServiceException {
-		try {
-			Future<Response> futureResponse = registryTarget.path(group).path(service)
-					.request().async().get();
-			Response response = futureResponse.get(TIME_OUT, TimeUnit.SECONDS);
-			checkResponse(response);
-			String[] result = response.readEntity(String[].class);
-			response.close();
-			return result;
-		} catch (ExecutionException e) {
-			Throwable cause = e.getCause();
-			if (cause instanceof MWWebServiceException) {
-				throw (MWWebServiceException) cause;
-			}
-			throw new MWWebServiceException("Failed to list keys", cause != null ? cause : e);
-		} catch (TimeoutException e) {
-			throw new MWWebServiceException("List keys request timed out", e);
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			throw new MWWebServiceException("List keys request interrupted", e);
-		} catch (MWWebServiceException e) {
-			throw e;
-		} catch (Exception e) {
-			throw new MWWebServiceException("Failed to list keys", e);
-		}
-	}
-
-	public String getValue(String group, String service, String key) throws MWWebServiceException {
-		try {
-			Future<Response> futureResponse = registryTarget.path(group).path(service).path(key)
-					.request().async().get();
-			Response response = futureResponse.get(TIME_OUT, TimeUnit.SECONDS);
-			checkResponse(response);
-			String result = response.readEntity(String.class);
-			response.close();
-			return result;
-		} catch (ExecutionException e) {
-			Throwable cause = e.getCause();
-			if (cause instanceof MWWebServiceException) {
-				throw (MWWebServiceException) cause;
-			}
-			throw new MWWebServiceException("Failed to get value", cause != null ? cause : e);
-		} catch (TimeoutException e) {
-			throw new MWWebServiceException("Get value request timed out", e);
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			throw new MWWebServiceException("Get value request interrupted", e);
-		} catch (MWWebServiceException e) {
-			throw e;
-		} catch (Exception e) {
-			throw new MWWebServiceException("Failed to get value", e);
-		}
-	}
-
-	public void putValue(String group, String service, String key, String value) throws MWWebServiceException {
-		try {
-			Future<Response> futureResponse = registryTarget.path(group).path(service).path(key)
-					.request()
-					.header(HttpHeaders.AUTHORIZATION, authHeader)
-					.async()
-					.put(Entity.text(value));
-			Response response = futureResponse.get(TIME_OUT, TimeUnit.SECONDS);
-			checkResponse(response);
-			response.close();
-		} catch (ExecutionException e) {
-			Throwable cause = e.getCause();
-			if (cause instanceof MWWebServiceException) {
-				throw (MWWebServiceException) cause;
-			}
-			throw new MWWebServiceException("Failed to put value", cause != null ? cause : e);
-		} catch (TimeoutException e) {
-			throw new MWWebServiceException("Put value request timed out", e);
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			throw new MWWebServiceException("Put value request interrupted", e);
-		} catch (MWWebServiceException e) {
-			throw e;
-		} catch (Exception e) {
-			throw new MWWebServiceException("Failed to put value", e);
-		}
-	}
-
-	public void deleteValue(String group, String service, String key) throws MWWebServiceException {
-		try {
-			Future<Response> futureResponse = registryTarget.path(group).path(service).path(key)
-					.request()
-					.header(HttpHeaders.AUTHORIZATION, authHeader)
-					.async()
-					.delete();
-			Response response = futureResponse.get(TIME_OUT, TimeUnit.SECONDS);
-			checkResponse(response);
-			response.close();
-		} catch (ExecutionException e) {
-			Throwable cause = e.getCause();
-			if (cause instanceof MWWebServiceException) {
-				throw (MWWebServiceException) cause;
-			}
-			throw new MWWebServiceException("Failed to delete value", cause != null ? cause : e);
-		} catch (TimeoutException e) {
-			throw new MWWebServiceException("Delete value request timed out", e);
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			throw new MWWebServiceException("Delete value request interrupted", e);
-		} catch (MWWebServiceException e) {
-			throw e;
-		} catch (Exception e) {
-			throw new MWWebServiceException("Failed to delete value", e);
-		}
-	}
 
 
-	// ###################
-	// # PATH STATISTICS #
-	// ###################
 
-	private void printPathStatistics() throws MWWebServiceException {
-		System.out.println(BOLD + "  Group  |  #IDs  | #Calls" + RESET);
-		System.out.println(GRAY + "---------+--------+--------" + RESET);
-		String[] groups = listGroups();
-		for(String group: groups) {
-			// Get ID statistics
-			String numberOfIDs;
-			try {
-				numberOfIDs = getValue(group, "path", "number-of-ids");
-			} catch(MWWebServiceException wse) {
-				numberOfIDs = "";
-			}
+    private Invocation.Builder prepareWriteRequest(WebTarget t) {
+        Invocation.Builder b = t.request(MediaType.TEXT_PLAIN_TYPE);
+        if (authMode == AuthMode.BASIC) {
+            String basic = java.util.Base64.getEncoder().encodeToString(authTokenOrBasic.getBytes());
+            b = b.header("Authorization", "Basic " + basic);
+        } else if (authMode == AuthMode.TOKEN) {
+            b = b.header("X-Auth-Token", authTokenOrBasic);
+        }
+        return b;
+    }
 
-			// Get call statistics
-			String numberOfCalls;
-			try {
-				numberOfCalls = getValue(group, "path", "number-of-calls");
-			} catch(MWWebServiceException wse) {
-				numberOfCalls = "";
-			}
-
-			// Print statistics
-			if(numberOfIDs.isEmpty() && numberOfCalls.isEmpty()) continue;
-			System.out.printf("%-8s | %6s | %6s%n", CYAN + group + RESET, numberOfIDs, numberOfCalls);
-		}
-	}
+    private String[] getAsStringArray(String path) throws MWWebServiceException {
+        Response r = null;
+        try {
+            WebTarget t = http.target(baseUrl).path(path);
+            r = t.request(MediaType.APPLICATION_JSON_TYPE).get();
+            ensureOk(r, "GET " + path);
+            String[] arr = r.readEntity(String[].class);
+            return arr != null ? arr : new String[0];
+        } catch (Exception e) {
+            throw new MWWebServiceException("GET fehlgeschlagen: " + path, e);
+        } finally {
+            if (r != null) r.close();
+        }
+    }
 
 
-	// #########
-	// # SHELL #
-	// #########
-
-	@Override
-	protected boolean processCommand(String[] args) throws MWWebServiceException {
-		switch(args[0]) {
-		case "help":
-		case "h":
-			System.out.println(BOLD + "The following commands are available:" + RESET);
-			System.out.println("  " + YELLOW + "help" + RESET + "\t\t- Show this help message");
-			System.out.println("  " + YELLOW + "list-groups" + RESET + "\t- List available groups (aliases: lg)");
-			System.out.println("  " + YELLOW + "list-services <group>" + RESET + "\t- List services in a group (ls)");
-			System.out.println("  " + YELLOW + "create-service <group> <service>" + RESET + "\t- Create a service (cs)");
-			System.out.println("  " + YELLOW + "delete-service <group> <service>" + RESET + "\t- Delete a service (ds)");
-			System.out.println("  " + YELLOW + "list-keys <group> <service>" + RESET + "\t- List keys for a service (l)");
-			System.out.println("  " + YELLOW + "get-value <group> <service> <key>" + RESET + "\t- Get a value (g)");
-			System.out.println("  " + YELLOW + "put-value <group> <service> <key> <value>" + RESET + "\t- Put a value (p)");
-			System.out.println("  " + YELLOW + "delete-value <group> <service> <key>" + RESET + "\t- Delete a value (d)");
-			System.out.println("  " + YELLOW + "path-statistics" + RESET + "\t- Show stored path statistics (ps)");
-			System.out.println("  " + YELLOW + "quit" + RESET + "\t\t- Exit the shell");
-			break;
-		case "list-groups":
-		case "lg":
-			String[] groups = listGroups();
-			System.out.println(BOLD + "Groups:" + RESET);
-			for(String group: groups) System.out.println("  " + BLUE + "- " + group + RESET);
-			break;
-		case "list-services":
-		case "ls":
-			if(args.length < 2) throw new IllegalArgumentException("Usage: list-services <group>");
-			String[] services = listServices(args[1]);
-			System.out.println(BOLD + "Services in group " + CYAN + args[1] + RESET + ":");
-			for(String service: services) System.out.println("  " + BLUE + "* " + service + RESET);
-			break;
-		case "create-service":
-		case "cs":
-			if(args.length < 3) throw new IllegalArgumentException("Usage: create-service <group> <service>");
-			createService(args[1], args[2]);
-			System.out.println(GREEN + "Created service '" + args[2] + "' in group '" + args[1] + "'" + RESET);
-			break;
-		case "delete-service":
-		case "ds":
-			if(args.length < 3) throw new IllegalArgumentException("Usage: delete-service <group> <service>");
-			deleteService(args[1], args[2]);
-			System.out.println(GREEN + "Deleted service '" + args[2] + "' from group '" + args[1] + "'" + RESET);
-			break;
-		case "list-keys":
-		case "l":
-			if(args.length < 3) throw new IllegalArgumentException("Usage: list-keys <group> <service>");
-			String[] keys = listKeys(args[1], args[2]);
-			System.out.println(BOLD + "Keys in service " + CYAN + args[2] + RESET + " (group " + CYAN + args[1] + RESET + "):");
-			for(String key: keys) System.out.println("  " + BLUE + "- " + key + RESET);
-			break;
-		case "get-value":
-		case "g":
-			if(args.length < 4) throw new IllegalArgumentException("Usage: get-value <group> <service> <key>");
-			String value = getValue(args[1], args[2], args[3]);
-			System.out.println(BOLD + args[3] + RESET + " = " + CYAN + value + RESET);
-			break;
-		case "put-value":
-		case "p":
-			if(args.length < 5) throw new IllegalArgumentException("Usage: put-value <group> <service> <key> <value>");
-			putValue(args[1], args[2], args[3], args[4]);
-			System.out.println(GREEN + "Set '" + args[3] + "' = '" + args[4] + "' in service '" + args[2] + "' (group '" + args[1] + "')" + RESET);
-			break;
-		case "delete-value":
-		case "d":
-			if(args.length < 4) throw new IllegalArgumentException("Usage: delete-value <group> <service> <key>");
-			deleteValue(args[1], args[2], args[3]);
-			System.out.println(GREEN + "Deleted key '" + args[3] + "' from service '" + args[2] + "' (group '" + args[1] + "')" + RESET);
-			break;
-		case "path-statistics":
-		case "ps":
-			printPathStatistics();
-			break;
-		case "exit":
-		case "quit":
-		case "x":
-		case "q":
-			return false;
-		default:
-			throw new IllegalArgumentException("Unknown command: " + args[0] + "\nUse \"help\" to list available commands");
-		}
-		return true;
-	}
+    private String getAsPlain(String path) throws MWWebServiceException {
+        Response r = null;
+        try {
+            WebTarget t = http.target(baseUrl).path(path);
+            r = t.request(MediaType.TEXT_PLAIN_TYPE).get();
+            ensureOk(r, "GET " + path);
+            return r.readEntity(String.class);
+        } catch (Exception e) {
+            throw new MWWebServiceException("GET fehlgeschlagen: " + path, e);
+        } finally {
+            if (r != null) r.close();
+        }
+    }
 
 
-	// ########
-	// # MAIN #
-	// ########
 
-	public static void main(String[] args) {
-		MWRegistryClient registry = new MWRegistryClient();
-		registry.shell();
-	}
+    private void ensureOk(Response r, String context) throws MWWebServiceException {
+        int status = r.getStatus();
+        if (status < 200 || status >= 300) {
+            String msg = r.hasEntity() ? safeReadBody(r) : ""; //("HTTP " + status);
+            throw new MWWebServiceException(context + " fehlgeschlagen: HTTP " + status + " /response: " + msg);
+        }
+    }
+
+    private String safeReadBody(Response r) {
+        try { return r.readEntity(String.class); }
+        catch (Exception ignore) { return ""; }
+    }
+
+
+    private String encode(String s) {
+        return java.net.URLEncoder.encode(s, java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    // ##########
+    // # GROUPS #
+    // ##########
+
+    public String[] listGroups() throws MWWebServiceException {
+        return getAsStringArray("/registry");
+    }
+
+
+    // ############
+    // # SERVICES #
+    // ############
+
+    public String[] listServices(String group) throws MWWebServiceException {
+        Objects.requireNonNull(group, "group");
+        String path = "/registry/" + encode(group);
+        return getAsStringArray(path);
+    }
+
+
+    public void createService(String group, String service) throws MWWebServiceException {
+        Objects.requireNonNull(group, "group");
+        Objects.requireNonNull(service, "service");
+
+        Response r = null;
+        try {
+
+            WebTarget t = http.target(baseUrl).path(
+                    "/registry/" + encode(group) + "/" + encode(service)
+            );
+
+            Invocation.Builder b = prepareWriteRequest(t);
+
+            r = b.put(Entity.entity("", MediaType.TEXT_PLAIN_TYPE));
+
+            ensureOk(r, "createService");
+
+        } catch (MWWebServiceException wse) {
+            throw wse;
+        } catch (Exception e) {
+            throw new MWWebServiceException(
+                    "Fehler bei createService (Client-Fehler): " + e.getMessage(), e
+            );
+        } finally {
+            if (r != null) r.close();
+        }
+    }
+
+    public void deleteService(String group, String service) throws MWWebServiceException {
+        Objects.requireNonNull(group, "group");
+        Objects.requireNonNull(service, "service");
+
+        Response r = null;
+        try {
+
+            WebTarget t = http.target(baseUrl).path(
+                    "/registry/" + encode(group) + "/" + encode(service)
+            );
+
+            Invocation.Builder b = prepareWriteRequest(t);
+
+            r = b.delete();
+
+            ensureOk(r, "deleteService");
+
+        } catch (MWWebServiceException wse) {
+            throw wse;
+        } catch (Exception e) {
+            throw new MWWebServiceException(
+                    "Fehler bei deleteService (Client-Fehler): " + e.getMessage(), e
+            );
+        } finally {
+            if (r != null) r.close();
+        }
+    }
+
+
+    // ###########
+    // # ENTRIES #
+    // ###########
+
+    public String[] listKeys(String group, String service) throws MWWebServiceException {
+        Objects.requireNonNull(group, "group");
+        Objects.requireNonNull(service, "service");
+
+        String path = "/registry/" + encode(group) + "/" + encode(service);
+        return getAsStringArray(path);
+    }
+
+    public String getValue(String group, String service, String key) throws MWWebServiceException {
+        Objects.requireNonNull(group, "group");
+        Objects.requireNonNull(service, "service");
+        Objects.requireNonNull(key, "key");
+
+        String path = "/registry/" + encode(group) + "/" + encode(service) + "/" + encode(key);
+        return getAsPlain(path);
+    }
+
+    public void putValue(String group, String service, String key, String value) throws MWWebServiceException {
+        Objects.requireNonNull(group, "group");
+        Objects.requireNonNull(service, "service");
+        Objects.requireNonNull(key, "key");
+        Objects.requireNonNull(value, "value");
+
+        Response r = null;
+        try {
+            WebTarget t = http.target(baseUrl).path(
+                    "/registry/" + encode(group) + "/" + encode(service) + "/" + encode(key)
+            );
+
+            Invocation.Builder b = prepareWriteRequest(t);
+
+
+            r = b.put(Entity.entity(value, MediaType.TEXT_PLAIN_TYPE));
+            ensureOk(r, "putValue");
+        } catch (Exception e) {
+            throw new MWWebServiceException("Fehler bei putValue", e);
+        } finally {
+            if (r != null) r.close();
+        }
+    }
+
+    public void deleteValue(String group, String service, String key) throws MWWebServiceException {
+        Objects.requireNonNull(group, "group");
+        Objects.requireNonNull(service, "service");
+        Objects.requireNonNull(key, "key");
+
+        Response r = null;
+        try {
+            WebTarget t = http.target(baseUrl).path(
+                    "/registry/" + encode(group) + "/" + encode(service) + "/" + encode(key)
+            );
+
+            Invocation.Builder b = prepareWriteRequest(t);
+            r = b.delete();
+            ensureOk(r, "deleteValue");
+        } catch (Exception e) {
+            throw new MWWebServiceException("Fehler bei deleteValue", e);
+        } finally {
+            if (r != null) r.close();
+        }
+    }
+
+
+    // ###################
+    // # PATH STATISTICS #
+    // ###################
+
+    private void printPathStatistics() throws MWWebServiceException {
+        System.out.println("  Group  |  #IDs  | #Calls");
+        System.out.println("---------+--------+--------");
+        String[] groups = listGroups();
+        for(String group: groups) {
+            // Get ID statistics
+            String numberOfIDs;
+            try {
+                numberOfIDs = getValue(group, "path", "number-of-ids");
+            } catch(MWWebServiceException wse) {
+                numberOfIDs = "";
+            }
+
+            // Get call statistics
+            String numberOfCalls;
+            try {
+                numberOfCalls = getValue(group, "path", "number-of-calls");
+            } catch(MWWebServiceException wse) {
+                numberOfCalls = "";
+            }
+
+            // Print statistics
+            if(numberOfIDs.isEmpty() && numberOfCalls.isEmpty()) continue;
+            System.out.println(String.format("%-8s | %6s | %6s", group, numberOfIDs, numberOfCalls));
+        }
+    }
+
+
+    // #########
+    // # SHELL #
+    // #########
+
+    @Override
+    protected boolean processCommand(String[] args) throws MWWebServiceException {
+        switch(args[0]) {
+            case "help":
+            case "h":
+                System.out.println("The following commands are available:\n"
+                        + "  help\n"
+                        + "  list-groups\n"
+                        + "  list-services <group>\n"
+                        + "  create-service <group> <service>\n"
+                        + "  delete-service <group> <service>\n"
+                        + "  list-keys <group> <service>\n"
+                        + "  get-value <group> <service> <key>\n"
+                        + "  put-value <group> <service> <key> <value>\n"
+                        + "  delete-value <group> <service> <key>\n"
+                        + "  path-statistics\n"
+                        + "  quit"
+                );
+                break;
+            case "list-groups":
+            case "lg":
+                String[] groups = listGroups();
+                for(String group: groups) System.out.println(group);
+                break;
+            case "list-services":
+            case "ls":
+                if(args.length < 2) throw new IllegalArgumentException("Usage: list-services <group>");
+                String[] services = listServices(args[1]);
+                for(String service: services) System.out.println(service);
+                break;
+            case "create-service":
+            case "cs":
+                if(args.length < 3) throw new IllegalArgumentException("Usage: create-service <group> <service>");
+                createService(args[1], args[2]);
+                break;
+            case "delete-service":
+            case "ds":
+                if(args.length < 3) throw new IllegalArgumentException("Usage: delete-service <group> <service>");
+                deleteService(args[1], args[2]);
+                break;
+            case "list-keys":
+            case "l":
+                if(args.length < 3) throw new IllegalArgumentException("Usage: list-keys <group> <service>");
+                String[] keys = listKeys(args[1], args[2]);
+                for(String key: keys) System.out.println(key);
+                break;
+            case "get-value":
+            case "g":
+                if(args.length < 4) throw new IllegalArgumentException("Usage: get-value <group> <service> <key>");
+                String value = getValue(args[1], args[2], args[3]);
+                System.out.println(value);
+                break;
+            case "put-value":
+            case "p":
+                if(args.length < 5) throw new IllegalArgumentException("Usage: put-value <group> <service> <key> <value>");
+                putValue(args[1], args[2], args[3], args[4]);
+                break;
+            case "delete-value":
+            case "d":
+                if(args.length < 4) throw new IllegalArgumentException("Usage: delete-value <group> <service> <key>");
+                deleteValue(args[1], args[2], args[3]);
+                break;
+            case "path-statistics":
+            case "ps":
+                printPathStatistics();
+                break;
+            case "exit":
+            case "quit":
+            case "x":
+            case "q":
+                return false;
+            default:
+                throw new IllegalArgumentException("Unknown command: " + args[0] + "\nUse \"help\" to list available commands");
+        }
+        return true;
+    }
+
+
+    // ########
+    // # MAIN #
+    // ########
+
+    public static void main(String[] args) {
+        MWRegistryClient registry = new MWRegistryClient();
+        registry.shell();
+    }
 
 }
