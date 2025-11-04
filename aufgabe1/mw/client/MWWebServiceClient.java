@@ -40,7 +40,7 @@ public class MWWebServiceClient extends MWShell {
         this.facebookTarget = client.target(facebookAddress);
 
         // Get Path service address from registry
-        String pathAddress = registryClient.getValue("gruppe8", "jayCipHost", "path");
+        String pathAddress = registryClient.getValue("gruppe8", "localhostJay", "path");
         this.pathTarget = client.target(pathAddress);
     }
 

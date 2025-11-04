@@ -103,11 +103,11 @@ public class MWPathServer {
 
         while (!nextLevelA.isEmpty() && !nextLevelB.isEmpty()) {
             if (nextLevelA.size() <= nextLevelB.size()) {
-                if (exploreNextLevel(nextLevelA, visitedA, visitedB, friendshipCache, useBatching)) {
+                if (exploreNextLevel(nextLevelA, nextLevelB ,visitedA, visitedB, friendshipCache, useBatching)) {
                     break;
                 }
             } else {
-                if (exploreNextLevel(nextLevelB, visitedB, visitedA, friendshipCache, useBatching)) {
+                if (exploreNextLevel(nextLevelB, nextLevelA,visitedB, visitedA, friendshipCache, useBatching)) {
                     break;
                 }
             }
@@ -129,7 +129,7 @@ public class MWPathServer {
     }
 
 
-    private boolean exploreNextLevel(Set<String> nodesToProcess, Set<String> visited,
+    private boolean exploreNextLevel(Set<String> nodesToProcess,Set<String> nodesToProcessOther, Set<String> visited,
                                      Set<String> otherVisited, Map<String, List<String>> cache, boolean useBatching)
             throws MWWebServiceException {
         Set<String> nextLevel = new LinkedHashSet<>();
@@ -142,18 +142,35 @@ public class MWPathServer {
         }
 
         if (useBatching) {
+            Set<String> combinedLevels = new  HashSet<>(nodesToProcess);
+            combinedLevels.addAll(nodesToProcessOther);
             numberOfCalls++;
-            String[] nodeArray = nodesToProcess.toArray(new String[0]);
+            String[] nodeArray = combinedLevels.toArray(new String[0]);
+
             Map<String, HashSet<String>> friendsMap = getFriendsBatch(nodeArray);
 
-            for(String node : nodesToProcess){
-                HashSet<String> friends = friendsMap.get(node);
-                if (friends != null) {
-                    List<String> friendsList = new ArrayList<>(friends);
-                    cache.put(node, friendsList);
-                    for(String friend : friends) {
-                        if(!visited.contains(friend)) {
-                            nextLevel.add(friend);
+            for(Map.Entry<String, HashSet<String>> entry : friendsMap.entrySet()) {
+                if(nodesToProcess.contains(entry.getKey())) {
+                    HashSet<String> friends = entry.getValue();
+                    if (friends != null) {
+                        List<String> friendsList = new ArrayList<>(friends);
+                        cache.put(entry.getKey(), friendsList);
+                        for(String friend : friends) {
+                            if(!visited.contains(friend)) {
+                                nextLevel.add(friend);
+                            }
+                        }
+                    }
+                }
+                if(nodesToProcessOther.contains(entry.getKey())) {
+                    HashSet<String> friends = entry.getValue();
+                    if (friends != null) {
+                        List<String> friendsList = new ArrayList<>(friends);
+                        cache.put(entry.getKey(), friendsList);
+                        for(String friend : friends) {
+                            if(!otherVisited.contains(friend)) {
+                                nodesToProcessOther.add(friend);
+                            }
                         }
                     }
                 }
@@ -161,8 +178,13 @@ public class MWPathServer {
         } else {
             for(String node : nodesToProcess){
                 numberOfCalls++;
-                List<String> friends = List.of(getFriends(node));
-                cache.put(node, friends);
+                List<String> friends;
+                if(cache.containsKey(node)) {
+                    friends =  cache.get(node);
+                }else{
+                    friends = List.of(getFriends(node));
+                    cache.put(node, friends);
+                }
                 for(String friend : friends) {
                     if(!visited.contains(friend)) {
                         nextLevel.add(friend);
