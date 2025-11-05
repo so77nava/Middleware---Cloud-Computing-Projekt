@@ -5,6 +5,7 @@
 MWProject.iml
 
 .idea/
+out/
 awscli/
 tweets.dump
 What_is_Docker.mp4
