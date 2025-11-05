@@ -3,9 +3,9 @@ set -euo pipefail
 
 ROOT_DIR=".."
 
-OUT_DIR="$ROOT_DIR/aufgabe1/build/"
+OUT_DIR="$ROOT_DIR/build"
 LIB_DIR="$ROOT_DIR/libs"
-SRC_ROOT="$ROOT_DIR/aufgabe1"
+SRC_ROOT="$ROOT_DIR/src"
 
 mkdir -p "$OUT_DIR"
 
