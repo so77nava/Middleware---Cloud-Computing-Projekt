@@ -19,6 +19,24 @@ if [ -d "$LIB_DIR" ]; then
       CLASSPATH="$CLASSPATH:$jar"
     fi
   done
+  # Include AWS SDK JARs
+  for jar in "$LIB_DIR"/aws-java-sdk-2.28.21/*.jar; do
+    [ -e "$jar" ] || continue
+    if [ -z "$CLASSPATH" ]; then
+      CLASSPATH="$jar"
+    else
+      CLASSPATH="$CLASSPATH:$jar"
+    fi
+  done
+  # Include OpenStack4j JARs
+  for jar in "$LIB_DIR"/openstack4j-3.12/*.jar; do
+    [ -e "$jar" ] || continue
+    if [ -z "$CLASSPATH" ]; then
+      CLASSPATH="$jar"
+    else
+      CLASSPATH="$CLASSPATH:$jar"
+    fi
+  done
 fi
 
 SRC_COUNT=$(find "$SRC_ROOT" -name '*.java' | wc -l)
@@ -42,4 +60,9 @@ if [ "$CLASS_NAME" = "mw.client.MWRegistryClient" ]; then
   export MW_REG_USER=qi74wiqe
   export MW_REG_PASS=uinpvnewio
 fi
-java -cp "build:$LIB_DIR/*" "$CLASS_NAME"
+
+if [ "$CLASS_NAME" = "mw.hybridcloud.MWCloudController" ]; then
+  echo "uinpvnewio" | source "$ROOT_DIR/i4mw-gruppe8-openrc.sh"
+fi
+
+java -cp "$OUT_DIR:$CLASSPATH" "$CLASS_NAME"
