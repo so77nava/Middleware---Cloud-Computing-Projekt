@@ -6,6 +6,7 @@ MWProject.iml
 
 .idea/
 out/
+tools/
 tweets.dump
 What_is_Docker.mp4
 picture.bmp
