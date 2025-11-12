@@ -9,6 +9,7 @@ import org.openstack4j.model.compute.Server.Status;
 import org.openstack4j.model.network.NetFloatingIP;
 import org.openstack4j.model.network.Network;
 import org.openstack4j.model.network.Port;
+import org.openstack4j.model.network.options.PortListOptions;
 import org.openstack4j.openstack.OSFactory;
 import javax.ws.rs.client.Client;
 import javax.ws.rs.client.ClientBuilder;
@@ -16,11 +17,8 @@ import javax.ws.rs.client.WebTarget;
 import javax.ws.rs.core.GenericType;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
-
-
-import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 
 public class MWCloudPlatformOpenStack implements MWCloudPlatform {
@@ -47,25 +45,30 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
 		if (conf == null) {
 			throw new MWCloudException("Configuration cannot be null");
 		}
-
 		try {
 			String imageId = conf.imageName;
 			if (imageId == null) {
-                imageId = "45d75974-9323-460f-8c84-6a83e0971f5f";
+                imageId = "6ee14d97-0b73-4c53-853d-e82787472761";
 			}
 
 			String flavourId = conf.flavorName;
 			if (flavourId == null) {
                 flavourId = "6920733b-7246-4cb0-bc76-75369006aba7";
 			}
-
+            String userData = "";
+            if(conf.userData != null){
+                userData = conf.userData;
+            }
+            System.out.println(userData);
 			ServerCreate sc = Builders.server()
 					.name(conf.vmName != null ? conf.vmName : "openstack-vm")
 					.flavor(flavourId)
 					.image(imageId)
+                    .keypairName("gruppe8")
+                    .userData(Base64.getEncoder().encodeToString(conf.userData.getBytes()))
 					.build();
 
-			Server server = osClient.compute().servers().bootAndWaitActive(sc,10*5000);
+			Server server = osClient.compute().servers().bootAndWaitActive(sc,25*5000);
             String serverId = server.getId();
 
 			String floatingIp = allocateAndAssignFloatingIP(serverId);
@@ -128,7 +131,7 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
 	}
 
     @Override
-    public Double getCPUUsage(MWVirtualMachine vm, int seconds) {
+    public Double getCPUUsage(MWVirtualMachine vm, int seconds) throws MWCloudException {
         try {
 
             Client client = ClientBuilder.newClient();
@@ -155,7 +158,6 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
                 System.err.println("Warning: No CPU metric found for instance");
                 return null;
             }
-            System.out.println(cpuMetricId);
             String startTime = java.time.Instant.now()
                     .minusSeconds(seconds)
                     .toString();
@@ -185,21 +187,17 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
             return cpuValue.doubleValue() / 10E9;
 
         } catch (Exception e) {
-            System.err.println("Warning: Error getting CPU usage: " + e.getMessage());
-            e.printStackTrace();
-            return null;
+            throw new MWCloudException("Failed to get CPU metrics: " + e.getMessage(), e);
         }
     }
 
 
-	private String allocateAndAssignFloatingIP(String serverId) {
+	private String allocateAndAssignFloatingIP(String serverId) throws  MWCloudException {
 		try {
-
 			Server server = osClient.compute().servers().get(serverId);
 			String portId = getServerPortId(server);
 			if (portId == null) {
-				System.err.println("Warning: Could not find port for server");
-				return getServerIpAddress(server);
+                throw new MWCloudException("Could not allocate/assign floating IP");
 			}
 
 			NetFloatingIP availableIP = null;
@@ -212,23 +210,20 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
 				}
 			}
 
-//			// If no available IP found, allocate a new one
-//			if (availableIP == null) {
-//				String externalNetworkId = getExternalNetworkId();
-//				if (externalNetworkId == null) {
-//					System.err.println("Warning: Could not find external network");
-//					return getServerIpAddress(server);
-//				}
-//                System.out.println("here1");
-//				availableIP = osClient.networking().floatingip()
-//						.create(Builders.netFloatingIP()
-//								.floatingNetworkId(externalNetworkId)
-//								.build());
-//			}
+			// If no available IP found, allocate a new one
+			if (availableIP == null) {
+				String externalNetworkId = getExternalNetworkId();
+				if (externalNetworkId == null) {
+                    throw new MWCloudException("Could not allocate/assign floating IP");
+				}
+				availableIP = osClient.networking().floatingip()
+						.create(Builders.netFloatingIP()
+								.floatingNetworkId(externalNetworkId)
+								.build());
+			}
 
             if(availableIP == null) {
-                System.err.println("Warning: Could not allocate/assign floating IP");
-                return getServerIpAddress(server);
+                throw new MWCloudException("Could not allocate/assign floating IP");
             }
 			osClient.networking().floatingip()
 					.associateToPort(availableIP.getId(), portId);
@@ -236,36 +231,20 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
 			return availableIP.getFloatingIpAddress();
 
 		} catch (Exception e) {
-			System.err.println("Warning: Could not allocate/assign floating IP: " + e.getMessage());
-			e.printStackTrace();
-			try {
-				Server server = osClient.compute().servers().get(serverId);
-				return getServerIpAddress(server);
-			} catch (Exception ex) {
-				return "N/A";
-			}
+            throw new MWCloudException("Could not allocate/assign floating IP");
 		}
 	}
 
 	private String getServerPortId(Server server) {
-		try {
-			List<? extends Port> ports = osClient.networking().port().list();
-			for (Port port : ports) {
-				if (port.getDeviceId() != null && port.getDeviceId().equals(server.getId())) {
-					return port.getId();
-				}
-			}
-		} catch (Exception e) {
-			System.err.println("Warning: Could not get port for server: " + e.getMessage());
-		}
-		return null;
+        List<? extends Port> ports = osClient.networking().port().list(PortListOptions.create().deviceId(server.getId()));
+        return ports.get(0).getId();
 	}
 
 	/**
 	 * Gets the external network ID (floating IP pool)
 	 * @return The external network ID or null if not found
 	 */
-	private String getExternalNetworkId() {
+	private String getExternalNetworkId() throws MWCloudException {
 		try {
 			List<? extends Network> networks = osClient.networking().network().list();
 			for (Network network : networks) {
@@ -274,7 +253,7 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
 				}
 			}
 		} catch (Exception e) {
-			System.err.println("Warning: Could not get external network: " + e.getMessage());
+			//TODO
 		}
 		return null;
 	}

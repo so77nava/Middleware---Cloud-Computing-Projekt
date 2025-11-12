@@ -21,9 +21,6 @@ public class MWCloudController {
 	private static final String CYAN = "\u001B[36m";
 	private static final String WHITE = "\u001B[37m";
 
-	// Background colors (subtle)
-	private static final String BG_BLUE = "\u001B[44m";
-	private static final String BG_GREEN = "\u001B[42m";
 
 	private MWCloudPlatform platform = null;
 	private MWCloudPlatform aws = null;
@@ -35,20 +32,17 @@ public class MWCloudController {
 		try {
 			aws = new MWCloudPlatformAWS(null, null);
 		} catch (MWCloudException e) {
-			print(YELLOW, "⚠ AWS platform not available: " + e.getMessage());
+			print(YELLOW, "⚠ Couldn't initialize AWS platform with system credentials: " + e.getMessage());
 		}
-
 		try {
-			// Get OpenStack credentials from environment variables
 			String username = System.getenv("OS_USERNAME");
 			String password = System.getenv("OS_PASSWORD");
 			String userDomainName = System.getenv("OS_USER_DOMAIN_NAME");
 			String projectId = System.getenv("OS_PROJECT_ID");
 			String authUrl = System.getenv("OS_AUTH_URL");
-
 			osc = new MWCloudPlatformOpenStack(username, password, userDomainName, projectId, authUrl);
 		} catch (Exception e) {
-			print(YELLOW, "⚠ OpenStack platform not available: " + e.getMessage());
+			print(YELLOW, "⚠ Couldn't initialize OpenStack platform with system credentials:" + e.getMessage());
 		}
 
 		if (aws != null) {
@@ -138,18 +132,16 @@ public class MWCloudController {
 		if (platform == null) {
 			throw new MWCloudException("No platform selected. Use 'set-platform' first.");
 		}
-
         MWVirtualMachineConfig config = parseArgs(args);
 
 		print(YELLOW, "\n⏳ Starting VM... (this may take a few minutes)");
-		long startTime = System.currentTimeMillis();
-
 		MWVirtualMachine vm = platform.startVM(config);
+        if(!vm.lastState.equals("RUNNING")){
+            System.out.println(BOLD + YELLOW + "Looks like your instance is taking longer than expected to boot"+ RESET);
 
-		long duration = (System.currentTimeMillis() - startTime) / 1000;
-
-
-		System.out.println(BOLD + GREEN + "\n✓ VM started successfully in " + duration + " seconds!" + RESET);
+        }else{
+            System.out.println(BOLD + GREEN + "\n✓ VM started successfully " + RESET);
+        }
 		System.out.println(GREEN + "┌─ VM Details ───────────────────────────────────────────┐" + RESET);
 		System.out.println(GREEN + "│ " + BOLD + "VM ID:         " + RESET + WHITE + vm.vmId + RESET);
 		System.out.println(GREEN + "│ " + BOLD + "Name:          " + RESET + WHITE + vm.vmName + RESET);
@@ -184,7 +176,7 @@ public class MWCloudController {
 
 		String vmId = args[1];
 
-		MWVirtualMachine vmRef = new MWVirtualMachine(vmId, null, null);
+		MWVirtualMachine vmRef = new MWVirtualMachine(vmId, "", "");
 
 		print(YELLOW, "⏳ Terminating VM: " + vmId + "...");
 
@@ -197,7 +189,6 @@ public class MWCloudController {
 			throw new MWCloudException("No platform selected. Use 'set-platform' first.");
 		}
 
-		// args not used currently but kept for future extensions
 		print(CYAN, "Fetching VM list...");
 		List<MWVirtualMachine> vms = platform.listVMs();
 
@@ -216,7 +207,7 @@ public class MWCloudController {
 			String stateColor = getStateColor(vm.lastState);
 			String vmIdShort = vm.vmId.length() > 20 ? vm.vmId.substring(0, 17) + "..." : vm.vmId;
 			String vmName = vm.vmName.length() > 25 ? vm.vmName.substring(0, 22) + "..." : vm.vmName;
-			String vmIp = vm.address.length() > 18 ? vm.address.substring(0, 15) + "..." : vm.address;
+			String vmIp = vm.address == null ? "N/A" : vm.address.length() > 18 ? vm.address.substring(0, 15) + "..." : vm.address;
 
 			System.out.println(WHITE  +
 				String.format("%-20s %-25s %-18s ", vmIdShort, vmName, vmIp) +
@@ -268,12 +259,12 @@ public class MWCloudController {
 			return;
 		}
 
-		MWVirtualMachine vmRef = new MWVirtualMachine(vmId, null, null);
+		MWVirtualMachine vmRef = new MWVirtualMachine(vmId,"", "");
 
 		print(CYAN, "Fetching CPU metrics for VM " + vmId + " (last " + seconds + " seconds)...");
 
 		Double cpuUsage = platform.getCPUUsage(vmRef, seconds);
-
+        System.out.println(cpuUsage);
 		// Display CPU usage with visual bar
 		System.out.println(BOLD + CYAN + "\n┌─ CPU Usage ────────────────────────────────────────────┐" + RESET);
 		System.out.println(CYAN + "│ " + BOLD + "VM ID:         " + RESET + WHITE + vmId + RESET);
@@ -487,17 +478,11 @@ public class MWCloudController {
 			try {
 				boolean loop = processCommand(args);
 				if(!loop) break;
-			} catch(IllegalArgumentException iae) {
-				print(RED, "✗ " + iae.getMessage());
 			} catch(MWCloudException ce) {
-				print(RED, "✗ Cloud-platform error: " + ce.getMessage());
-				if (ce.getCause() != null) {
-					System.out.println(DIM + "  Cause: " + ce.getCause().getMessage() + RESET);
-				}
+				// do nothing
 			}
 		}
-		
-		// Close input reader
+
 		try {
 			commandLine.close();
 		} catch(IOException ioe) {

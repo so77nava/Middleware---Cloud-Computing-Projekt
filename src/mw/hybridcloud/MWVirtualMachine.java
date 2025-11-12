@@ -1,13 +1,15 @@
 package mw.hybridcloud;
 
+import software.amazon.awssdk.annotations.NotNull;
+
 public class MWVirtualMachine {
 
 	public final String vmId;
-	public final String vmName;
-	public final String address;
+	public String vmName = "";
+	public String address = "";
 	public String lastState;
 
-	public MWVirtualMachine(String vmId, String vmName, String address) {
+	public MWVirtualMachine(String vmId, @NotNull String  vmName, @NotNull String address) {
 		this.vmId = vmId;
 		this.vmName = vmName;
 		this.address = address;

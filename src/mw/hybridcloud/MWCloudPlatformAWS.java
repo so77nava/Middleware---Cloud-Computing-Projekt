@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 
+
 public class MWCloudPlatformAWS implements MWCloudPlatform {
 
 	private final Ec2Client ec2Client;
@@ -25,7 +26,6 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
 		try {
 
 			Region awsRegion = Region.of(this.REGION);
-
 			if (accessKeyId != null && secretAccessKey != null) {
 				AwsBasicCredentials awsCreds = AwsBasicCredentials.create(accessKeyId, secretAccessKey);
 				this.ec2Client = Ec2Client.builder()
@@ -44,7 +44,6 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
 						.region(awsRegion)
 						.build();
 			}
-			//this.ec2Client.describeRegions();
 		} catch (SdkException e) {
 			throw new MWCloudException("Failed to authenticate with AWS: " + e.getMessage(), e);
 		}
@@ -85,6 +84,7 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
             runRequestBuilder.subnetId(conf.networkId);
 
 			if (conf.userData != null) {
+                System.out.println(conf.userData);
 				String encodedUserData = Base64.getEncoder().encodeToString(conf.userData.getBytes());
 				runRequestBuilder.userData(encodedUserData);
 			}
@@ -101,21 +101,15 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
 			Instance instance = runResponse.instances().get(0);
 			String instanceId = instance.instanceId();
 
-			Instance runningInstance = waitForInstanceRunning(instanceId);
+			instance = waitForInstanceRunning(instanceId);
 
 			String vmName = conf.vmName != null ? conf.vmName : "";
-			String publicIp = runningInstance.publicIpAddress() != null ?
-					runningInstance.publicIpAddress() : "N/A";
-
-			MWVirtualMachine vm = new MWVirtualMachine(instanceId, vmName, publicIp);
-			vm.lastState = runningInstance.state().name().toString();
+			MWVirtualMachine vm = new MWVirtualMachine(instanceId, vmName, instance.publicIpAddress());
+			vm.lastState = instance.state().name().toString();
 			return vm;
 
 		} catch (SdkException e) {
 			throw new MWCloudException("Failed to start VM: " + e.getMessage(), e);
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			throw new MWCloudException("VM startup was interrupted", e);
 		}
 	}
 
@@ -124,12 +118,10 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
 		if (vm_ref == null) {
 			throw new MWCloudException("VM reference cannot be null");
 		}
-
 		if (vm_ref.vmId == null) {
 			throw new MWCloudException("VM ID cannot be null");
 		}
-
-		try {
+		try { //TODO: Check instance Id for valide instances ??
 			TerminateInstancesRequest terminateRequest = TerminateInstancesRequest.builder()
 					.instanceIds(vm_ref.vmId)
 					.build();
@@ -164,13 +156,10 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
 						}
 					}
 
-					String publicIp = instance.publicIpAddress() != null ?
-							instance.publicIpAddress() : "N/A";
-
 					MWVirtualMachine vm = new MWVirtualMachine(
 							instance.instanceId(),
 							vmName,
-							publicIp
+                            instance.publicIpAddress()
 					);
 					vm.lastState = instance.state().name().toString();
 					vmList.add(vm);
@@ -198,11 +187,9 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
 		}
 
 		try {
-			// Define time range
 			Instant endTime = Instant.now();
 			Instant startTime = endTime.minusSeconds(seconds);
 
-			// Create CloudWatch metric statistics request
 			GetMetricStatisticsRequest request = GetMetricStatisticsRequest.builder()
 					.namespace("AWS/EC2")
 					.metricName("CPUUtilization")
@@ -217,11 +204,9 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
 					.build();
 			GetMetricStatisticsResponse response = cloudWatchClient.getMetricStatistics(request);
 
-			// Return average CPU usage
 			if (response.datapoints() != null && !response.datapoints().isEmpty()) {
 				return response.datapoints().get(0).average();
 			} else {
-				// No data available
 				return 0.0;
 			}
 
@@ -230,14 +215,13 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
 		}
 	}
 
-	private Instance waitForInstanceRunning(String instanceId) throws MWCloudException, InterruptedException {
-		int maxAttempts = 10;
+	private Instance waitForInstanceRunning(String instanceId) throws MWCloudException {
+		int maxAttempts = 25;
 		int attempt = 0;
-
+        Instance instance = describeInstance(instanceId);
 		while (attempt < maxAttempts) {
-			Instance instance = describeInstance(instanceId);
+            instance = describeInstance(instanceId);
 			InstanceStateName state = instance.state().name();
-
 			if (state == InstanceStateName.RUNNING) {
 				return instance;
 			} else if (state == InstanceStateName.TERMINATED ||
@@ -245,12 +229,15 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
 					   state == InstanceStateName.STOPPED) {
 				throw new MWCloudException("Instance failed to start. Current state: " + state);
 			}
-
-			Thread.sleep(5000);
+            try{
+                Thread.sleep(5000);
+            }catch(InterruptedException e){
+                throw new MWCloudException("Interrupted while waiting for instance: " + instanceId, e);
+            }
 			attempt++;
 		}
 
-		throw new MWCloudException("Timeout waiting for instance to start");
+        return instance;
 	}
 
 	private Instance describeInstance(String instanceId) throws MWCloudException {
