@@ -1,0 +1,4 @@
+--> Test von start-vm mit AWS: 
+    start-vm vmName=test-aws imageId=ami-0b44ee2dcf07ee291 keyName=gruppe08 networkId=subnet-bbf5d4f2
+--> Test von start-vm mit OSC: 
+    start-vm vmName=test-osc imageName=debian-example flavorName=i4.tiny networkName=internal
