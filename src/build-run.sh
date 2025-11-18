@@ -68,7 +68,7 @@ if [ "$CLASS_NAME" = "mw.hybridcloud.MWCloudController" ]; then
   export $(cat "$ROOT_DIR/os.env" | xargs)
 fi
 
-TWEET_FILE="/Users/jayjunior/Desktop/School_FAU/M2/MW/MWProject/src/tweets/tweets.dump"
+TWEET_FILE="$SRC_ROOT/tweets/tweets.dump"
 THREAD_PER_TARGETS="4"
 
 if [ "$CLASS_NAME" = "mw.hybridcloud.MWTweetProvider" ]; then
