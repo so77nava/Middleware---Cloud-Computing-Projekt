@@ -57,12 +57,22 @@ echo "Build completed. Classes are in $OUT_DIR"
 
 CLASS_NAME="$1"
 if [ "$CLASS_NAME" = "mw.client.MWRegistryClient" ]; then
-  export MW_REG_USER=qi74wiqe
-  export MW_REG_PASS=uinpvnewio
+    # shellcheck disable=SC2046
+  export $(cat "$ROOT_DIR/registry.env" | xargs)
 fi
 
 if [ "$CLASS_NAME" = "mw.hybridcloud.MWCloudController" ]; then
-  echo "uinpvnewio" | source "$ROOT_DIR/i4mw-gruppe8-openrc.sh"
+  # shellcheck disable=SC2046
+  export $(cat "$ROOT_DIR/registry.env" | xargs)
+  # shellcheck disable=SC2046
+  export $(cat "$ROOT_DIR/os.env" | xargs)
 fi
 
-java -cp "$OUT_DIR:$CLASSPATH" "$CLASS_NAME"
+TWEET_FILE="/Users/jayjunior/Desktop/School_FAU/M2/MW/MWProject/src/tweets/tweets.dump"
+THREAD_PER_TARGETS="4"
+
+if [ "$CLASS_NAME" = "mw.hybridcloud.MWTweetProvider" ]; then
+  java -cp "$OUT_DIR:$CLASSPATH" "$CLASS_NAME" "$TWEET_FILE" "$THREAD_PER_TARGETS"
+else
+  java -cp "$OUT_DIR:$CLASSPATH" "$CLASS_NAME"
+fi

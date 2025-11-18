@@ -7,7 +7,7 @@ MWProject.iml
 .idea/
 out/
 i4mw-gruppe8-openrc.sh
-os.env
+*.env
 tools/
 What_is_Docker.mp4
 picture.bmp

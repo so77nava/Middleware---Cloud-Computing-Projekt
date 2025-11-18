@@ -3,6 +3,8 @@ package mw.hybridcloud;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 public class MWCloudController {
@@ -53,6 +55,116 @@ public class MWCloudController {
 			print(BLUE, "Default platform set to: OpenStack\n");
 		}
 	}
+
+    private void scaleMode() {
+        if (osc == null || aws == null) {
+            print(RED, "✗ Both AWS and OpenStack platforms must be initialized for scale-mode");
+            return;
+        }
+
+        print(GREEN, "Starting scale-mode...");
+        List<VMMonitor> runningVms = new ArrayList<>();
+        double alpha = 0.4;
+        double ema = 0.0;
+        double targetCPUUsage = 0.15;
+        double lowTargetCPUUsage = 0.125;
+
+        try {
+            MWVirtualMachineConfig config = new MWVirtualMachineConfig();
+            config.vmName = "scale-vm-" + System.currentTimeMillis();
+            MWVirtualMachine initialVM = osc.startVM(config);
+            int oscCount = 1;
+            print(GREEN, "✓ Started initial instance: " + initialVM.vmId + " (OpenStack) - Total: 1");
+            runningVms.add(new VMMonitor(initialVM,osc));
+
+            synchronized (this) {
+                while (true) {
+                    this.wait(60000);
+
+                    double observedCPUUsage = 0.0f;
+                    for (VMMonitor monitor : runningVms) {
+                        try {
+                            monitor.lastCPUUsage = monitor.platform.getCPUUsage(monitor.vm, 60);
+                            observedCPUUsage +=  monitor.lastCPUUsage;
+                        } catch (MWCloudException e) {
+                            print(YELLOW, "⚠ Failed to get CPU usage for VM " + monitor.vm.vmId + ": " + e.getMessage());
+                        }
+                    }
+
+                    observedCPUUsage /= runningVms.size();
+                    ema = alpha * (observedCPUUsage/100) + ((1 - alpha) * ema);
+
+                    print(GREEN,"Overall System cpu usage " + String.format("%.2f%%", ema*100));
+                    int desiredVmsCount =  (int) (Math.ceil(runningVms.size() * (ema / targetCPUUsage)));
+                    print(GREEN,"running vms: " + runningVms.size() + " desired vms: " + desiredVmsCount );
+
+                    // scale up
+                    if (desiredVmsCount > runningVms.size()) {
+                        for(int i = 0; i < desiredVmsCount - runningVms.size() ; i++){
+                            MWCloudPlatform targetPlatform = oscCount < 2 ? osc : aws;
+                            config = new MWVirtualMachineConfig();
+                            config.vmName = "scale-vm-" + System.currentTimeMillis();
+                            try {
+                                MWVirtualMachine newVM = targetPlatform.startVM(config);
+                                runningVms.add(new VMMonitor(newVM,targetPlatform));
+                                if (targetPlatform == osc) oscCount++;
+                                print(GREEN, "✓ Started instance: " + newVM.vmId + " (" +
+                                        (targetPlatform == osc ? "OpenStack" : "AWS") + ") - Total: " +
+                                        (runningVms.size()));
+                            } catch (MWCloudException e) {
+                                print(RED, "✗ Failed to start VM on " +
+                                        (targetPlatform == osc ? "OpenStack" : "AWS") + ": " + e.getMessage());
+                                break;
+                            }
+                        }
+                    }
+
+                    // scale down
+                    else if ((desiredVmsCount < runningVms.size() || ema <= lowTargetCPUUsage)
+                            && runningVms.size() > 1) {
+                        int toDeleteAmount = desiredVmsCount == runningVms.size() ? 1 : runningVms.size() - desiredVmsCount;
+                        List<VMMonitor> toDelete = runningVms.stream()
+                                        .sorted(Comparator.comparing(VMMonitor::getLastCPUUsage))
+                                .toList().subList(0, toDeleteAmount);
+                        for(VMMonitor monitor : toDelete) {
+                            runningVms.remove(monitor);
+                            try{
+                                if(monitor.platform == osc) oscCount--;
+                                monitor.platform.deleteVM(monitor.vm);
+                                print(GREEN, "✓ Deleted instance: " + monitor.vm.vmId + " (" +
+                                        (monitor.platform == osc ? "OpenStack" : "AWS") + ") - Total: " +
+                                        (runningVms.size()));
+                            }catch(MWCloudException e){
+                                print(RED, "✗ Failed to delete VM: " + monitor.vm.vmId + " on " +
+                                        (monitor.platform == osc ? "OpenStack" : "AWS") + e.getMessage());
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (InterruptedException e) {
+            print(YELLOW, "\nScale-mode interrupted");
+        } catch (MWCloudException e) {
+            print(RED, "✗ Scale-mode error: " + e.getMessage());
+        }
+    }
+
+    private static class VMMonitor {
+        MWVirtualMachine vm;
+        MWCloudPlatform platform;
+        Double lastCPUUsage;
+
+        VMMonitor(MWVirtualMachine vm, MWCloudPlatform platform) {
+            this.vm = vm;
+            this.platform = platform;
+        }
+
+        Double getLastCPUUsage() {
+            return lastCPUUsage;
+        }
+
+    }
 
 	private void printBanner() {
 		System.out.println(BOLD + CYAN);
@@ -128,26 +240,32 @@ public class MWCloudController {
         return config;
     }
 	
-	private void startVM(String[] args) throws MWCloudException {
+	private void startVM(String[] args) {
 		if (platform == null) {
-			throw new MWCloudException("No platform selected. Use 'set-platform' first.");
+			print(RED, "✗ No platform selected. Use 'set-platform' first.");
+			return;
 		}
-        MWVirtualMachineConfig config = parseArgs(args);
 
-		print(YELLOW, "\n⏳ Starting VM... (this may take a few minutes)");
-		MWVirtualMachine vm = platform.startVM(config);
-        if(!vm.lastState.equals("RUNNING")){
-            System.out.println(BOLD + YELLOW + "Looks like your instance is taking longer than expected to boot"+ RESET);
+		try {
+			MWVirtualMachineConfig config = parseArgs(args);
 
-        }else{
-            System.out.println(BOLD + GREEN + "\n✓ VM started successfully " + RESET);
-        }
-		System.out.println(GREEN + "┌─ VM Details ───────────────────────────────────────────┐" + RESET);
-		System.out.println(GREEN + "│ " + BOLD + "VM ID:         " + RESET + WHITE + vm.vmId + RESET);
-		System.out.println(GREEN + "│ " + BOLD + "Name:          " + RESET + WHITE + vm.vmName + RESET);
-		System.out.println(GREEN + "│ " + BOLD + "Public IP:     " + RESET + WHITE + vm.address + RESET);
-		System.out.println(GREEN + "│ " + BOLD + "State:         " + RESET + WHITE + vm.lastState + RESET);
-		System.out.println(GREEN + "└────────────────────────────────────────────────────────┘" + RESET + "\n");
+			print(YELLOW, "\n⏳ Starting VM... (this may take a few minutes)");
+			MWVirtualMachine vm = platform.startVM(config);
+			if(!vm.lastState.equals("RUNNING")){
+				System.out.println(BOLD + YELLOW + "Looks like your instance is taking longer than expected to boot"+ RESET);
+
+			}else{
+				System.out.println(BOLD + GREEN + "\n✓ VM started successfully " + RESET);
+			}
+			System.out.println(GREEN + "┌─ VM Details ───────────────────────────────────────────┐" + RESET);
+			System.out.println(GREEN + "│ " + BOLD + "VM ID:         " + RESET + WHITE + vm.vmId + RESET);
+			System.out.println(GREEN + "│ " + BOLD + "Name:          " + RESET + WHITE + vm.vmName + RESET);
+			System.out.println(GREEN + "│ " + BOLD + "Public IP:     " + RESET + WHITE + vm.address + RESET);
+			System.out.println(GREEN + "│ " + BOLD + "State:         " + RESET + WHITE + vm.lastState + RESET);
+			System.out.println(GREEN + "└────────────────────────────────────────────────────────┘" + RESET + "\n");
+		} catch (MWCloudException e) {
+			print(RED, "✗ Failed to start VM: " + e.getMessage());
+		}
 	}
 
 	private void printStartVMHelp() {
@@ -163,9 +281,10 @@ public class MWCloudController {
 		System.out.println("  --user-data=<data>     " + DIM + "User data script" + RESET);
 	}
 	
-	private void deleteVM(String[] args) throws MWCloudException {
+	private void deleteVM(String[] args) {
 		if (platform == null) {
-			throw new MWCloudException("No platform selected. Use 'set-platform' first.");
+			print(RED, "✗ No platform selected. Use 'set-platform' first.");
+			return;
 		}
 
 		if (args.length != 2) {
@@ -180,42 +299,51 @@ public class MWCloudController {
 
 		print(YELLOW, "⏳ Terminating VM: " + vmId + "...");
 
-		platform.deleteVM(vmRef);
-		print(GREEN, "✓ VM " + vmId + " has been terminated successfully\n");
+		try {
+			platform.deleteVM(vmRef);
+			print(GREEN, "✓ VM " + vmId + " has been terminated successfully\n");
+		} catch (MWCloudException e) {
+			print(RED, "✗ Failed to delete VM: " + e.getMessage());
+		}
 	}
 	
-	private void listVMs(String[] args) throws MWCloudException {
+	private void listVMs(String[] args) {
 		if (platform == null) {
-			throw new MWCloudException("No platform selected. Use 'set-platform' first.");
-		}
-
-		print(CYAN, "Fetching VM list...");
-		List<MWVirtualMachine> vms = platform.listVMs();
-
-		if (vms.isEmpty()) {
-			print(YELLOW, "No VMs found\n");
+			print(RED, "✗ No platform selected. Use 'set-platform' first.");
 			return;
 		}
 
-		System.out.println(BOLD + BLUE + "\n┌─ Virtual Machines (" + vms.size() + ") ────────────────────────────────────────────────────────────┐" + RESET);
-		System.out.println(BOLD + WHITE + "│ " +
-			String.format("%-20s %-25s %-18s %-12s", "VM ID", "NAME", "PUBLIC IP", "STATE")
-			 + RESET);
-		System.out.println(BLUE + "├───────────────────────────────────────────────────────────────────────────────┤" + RESET);
+		print(CYAN, "Fetching VM list...");
 
-		for (MWVirtualMachine vm : vms) {
-			String stateColor = getStateColor(vm.lastState);
-			String vmIdShort = vm.vmId.length() > 20 ? vm.vmId.substring(0, 17) + "..." : vm.vmId;
-			String vmName = vm.vmName.length() > 25 ? vm.vmName.substring(0, 22) + "..." : vm.vmName;
-			String vmIp = vm.address == null ? "N/A" : vm.address.length() > 18 ? vm.address.substring(0, 15) + "..." : vm.address;
+		try {
+			List<MWVirtualMachine> vms = platform.listVMs();
 
-			System.out.println(WHITE  +
-				String.format("%-20s %-25s %-18s ", vmIdShort, vmName, vmIp) +
-				stateColor + String.format("%-12s", vm.lastState) + WHITE + " │" + RESET);
+			if (vms.isEmpty()) {
+				print(YELLOW, "No VMs found\n");
+				return;
+			}
+
+			System.out.println(BOLD + BLUE + "\n┌─ Virtual Machines (" + vms.size() + ") ────────────────────────────────────────────────────────────┐" + RESET);
+			System.out.println(BOLD + WHITE + "│ " +
+				String.format("%-20s %-25s %-18s %-12s", "VM ID", "NAME", "PUBLIC IP", "STATE")
+				 + RESET);
+			System.out.println(BLUE + "├───────────────────────────────────────────────────────────────────────────────┤" + RESET);
+
+			for (MWVirtualMachine vm : vms) {
+				String stateColor = getStateColor(vm.lastState);
+				String vmIdShort = vm.vmId.length() > 20 ? vm.vmId.substring(0, 17) + "..." : vm.vmId;
+				String vmName = vm.vmName.length() > 25 ? vm.vmName.substring(0, 22) + "..." : vm.vmName;
+				String vmIp = vm.address == null ? "N/A" : vm.address.length() > 18 ? vm.address.substring(0, 15) + "..." : vm.address;
+
+				System.out.println(WHITE  +
+					String.format("%-20s %-25s %-18s ", vmIdShort, vmName, vmIp) +
+					stateColor + String.format("%-12s", vm.lastState) + WHITE + " │" + RESET);
+			}
+
+			System.out.println(BLUE + "└───────────────────────────────────────────────────────────────────────────────┘" + RESET);
+		} catch (MWCloudException e) {
+			print(RED, "✗ Failed to list VMs: " + e.getMessage());
 		}
-
-		System.out.println(BLUE + "└───────────────────────────────────────────────────────────────────────────────┘" + RESET);
-
 	}
 
 	private String getStateColor(String state) {
@@ -232,10 +360,13 @@ public class MWCloudController {
 			return WHITE;
 		}
 	}
-	
-	private void getCPUUsage(String[] args) throws MWCloudException {
+
+
+
+	private void getCPUUsage(String[] args) {
 		if (platform == null) {
-			throw new MWCloudException("No platform selected. Use 'set-platform' first.");
+			print(RED, "✗ No platform selected. Use 'set-platform' first.");
+			return;
 		}
 
 		if (args.length < 3) {
@@ -263,32 +394,36 @@ public class MWCloudController {
 
 		print(CYAN, "Fetching CPU metrics for VM " + vmId + " (last " + seconds + " seconds)...");
 
-		Double cpuUsage = platform.getCPUUsage(vmRef, seconds);
-        System.out.println(cpuUsage);
-		// Display CPU usage with visual bar
-		System.out.println(BOLD + CYAN + "\n┌─ CPU Usage ────────────────────────────────────────────┐" + RESET);
-		System.out.println(CYAN + "│ " + BOLD + "VM ID:         " + RESET + WHITE + vmId + RESET);
-		System.out.println(CYAN + "│ " + BOLD + "Timespan:      " + RESET + WHITE + seconds + " seconds" + RESET);
-		System.out.println(CYAN + "│ " + BOLD + "CPU Usage:     " + RESET + getCPUColor(cpuUsage) + String.format("%.2f%%", cpuUsage) + RESET);
+		try {
+			Double cpuUsage = platform.getCPUUsage(vmRef, seconds);
+			System.out.println(cpuUsage);
+			// Display CPU usage with visual bar
+			System.out.println(BOLD + CYAN + "\n┌─ CPU Usage ────────────────────────────────────────────┐" + RESET);
+			System.out.println(CYAN + "│ " + BOLD + "VM ID:         " + RESET + WHITE + vmId + RESET);
+			System.out.println(CYAN + "│ " + BOLD + "Timespan:      " + RESET + WHITE + seconds + " seconds" + RESET);
+			System.out.println(CYAN + "│ " + BOLD + "CPU Usage:     " + RESET + getCPUColor(cpuUsage) + String.format("%.2f%%", cpuUsage) + RESET);
 
-		// Visual bar
-		int barLength = 40;
-		int filled = (int) Math.round((cpuUsage / 100.0) * barLength);
-		StringBuilder bar = new StringBuilder();
-		bar.append(CYAN + "│ " + RESET);
-		bar.append(getCPUColor(cpuUsage));
-		for (int i = 0; i < barLength; i++) {
-			if (i < filled) {
-				bar.append("█").append(getCPUColor(cpuUsage));
-			} else {
-				bar.append(DIM + "░" + RESET);
-                break;
+			// Visual bar
+			int barLength = 40;
+			int filled = (int) Math.round((cpuUsage / 100.0) * barLength);
+			StringBuilder bar = new StringBuilder();
+			bar.append(CYAN + "│ " + RESET);
+			bar.append(getCPUColor(cpuUsage));
+			for (int i = 0; i < barLength; i++) {
+				if (i < filled) {
+					bar.append("█").append(getCPUColor(cpuUsage));
+				} else {
+					bar.append(DIM + "░" + RESET);
+					break;
+				}
 			}
-		}
-		bar.append(RESET);
-		System.out.println(bar);
+			bar.append(RESET);
+			System.out.println(bar);
 
-		System.out.println(CYAN + "└────────────────────────────────────────────────────────┘" + RESET + "\n");
+			System.out.println(CYAN + "└────────────────────────────────────────────────────────┘" + RESET + "\n");
+		} catch (MWCloudException e) {
+			print(RED, "✗ Failed to get CPU usage: " + e.getMessage());
+		}
 	}
 
 	private String getCPUColor(double usage) {
@@ -300,7 +435,8 @@ public class MWCloudController {
 			return RED;
 		}
 	}
-	
+
+
 	private void setPlatform(String[] args) throws MWCloudException {
 		if(args.length < 2) {
 			print(RED, "✗ Usage: set-platform <platform> [OPTIONS]");
@@ -479,7 +615,7 @@ public class MWCloudController {
 				boolean loop = processCommand(args);
 				if(!loop) break;
 			} catch(MWCloudException ce) {
-				// do nothing
+				print(RED, "✗ Error: " + ce.getMessage());
 			}
 		}
 
@@ -504,6 +640,7 @@ public class MWCloudController {
 			System.out.println(CYAN + "│ " + BOLD + WHITE + "delete-vm <id>" + RESET + "          " + DIM + "Delete/terminate VM" + RESET);
 			System.out.println(CYAN + "│ " + BOLD + WHITE + "list-vms" + RESET + "                 " + DIM + "List all VMs" + RESET);
 			System.out.println(CYAN + "│ " + BOLD + WHITE + "get-cpu <id> <seconds>" + RESET + "  " + DIM + "Query CPU usage" + RESET);
+			System.out.println(CYAN + "│ " + BOLD + WHITE + "scale-mode" + RESET + "     " + DIM + "Auto-scale VMs based on CPU" + RESET);
 			System.out.println(CYAN + "│ " + BOLD + WHITE + "quit" + RESET + "                     " + DIM + "Exit this program" + RESET);
 			System.out.println(CYAN + "└────────────────────────────────────────────────────────┘" + RESET);
 			System.out.println(DIM + "\nTip: Type 'set-platform' or 'start-vm --help' for detailed usage" + RESET + "\n");
@@ -538,10 +675,18 @@ public class MWCloudController {
 		case "gc":
 			getCPUUsage(args);
 			break;
+		case "scale-mode":
+		case "scale":
+		case "auto-scale":
+            scaleMode();
+			break;
 		case "exit":
 		case "quit":
 		case "x":
 		case "q":
+            if(platform instanceof MWCloudPlatformAWS){
+                ((MWCloudPlatformAWS) aws).close();
+            }
 			return false;
 		default:
 			print(RED, "✗ Unknown command: " + args[0]);
@@ -549,10 +694,10 @@ public class MWCloudController {
 		}
 		return true;
 	}
-	
+
 	public static void main(String[] args) {
 		MWCloudController cloudController = new MWCloudController();
 		cloudController.shell();
 	}
-	
+
 }

@@ -1,5 +1,7 @@
 package mw.hybridcloud;
 
+import mw.client.MWRegistryClient;
+import mw.client.MWWebServiceException;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.exception.SdkException;
@@ -13,6 +15,7 @@ import software.amazon.awssdk.services.ec2.model.Tag;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.List;
 
 
@@ -20,7 +23,11 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
 
 	private final Ec2Client ec2Client;
 	private final CloudWatchClient cloudWatchClient;
+	private final MWRegistryClient registryClient;
 	private final String REGION = "eu-west-1";
+	private static final String REGISTRY_GROUP = "gruppe8";
+	private static final String REGISTRY_SERVICE = "runningVms";
+    private static final String USER_DATA = "group=gruppe8-bucket;jar=MWTweetService.jar;class=mw.hybridcloud.MWTweetService;parameters=http://[::]";
 
 	public MWCloudPlatformAWS(String accessKeyId, String secretAccessKey) throws MWCloudException {
 		try {
@@ -40,14 +47,15 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
 				this.ec2Client = Ec2Client.builder()
 						.region(awsRegion)
 						.build();
-				this.cloudWatchClient = CloudWatchClient.builder()
-						.region(awsRegion)
-						.build();
-			}
-		} catch (SdkException e) {
-			throw new MWCloudException("Failed to authenticate with AWS: " + e.getMessage(), e);
+			this.cloudWatchClient = CloudWatchClient.builder()
+					.region(awsRegion)
+					.build();
 		}
+		this.registryClient = new MWRegistryClient();
+	} catch (SdkException e) {
+		throw new MWCloudException("Failed to authenticate with AWS: " + e.getMessage(), e);
 	}
+}
 
 	@Override
 	public MWVirtualMachine startVM(MWVirtualMachineConfig conf) throws MWCloudException {
@@ -83,11 +91,11 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
 			}
             runRequestBuilder.subnetId(conf.networkId);
 
-			if (conf.userData != null) {
-                System.out.println(conf.userData);
-				String encodedUserData = Base64.getEncoder().encodeToString(conf.userData.getBytes());
-				runRequestBuilder.userData(encodedUserData);
+			if (conf.userData == null) {
+                conf.userData = USER_DATA;
 			}
+            String encodedUserData = Base64.getEncoder().encodeToString(conf.userData.getBytes());
+            runRequestBuilder.userData(encodedUserData);
 
 			if (conf.vmName != null) {
 				TagSpecification tagSpec = TagSpecification.builder()
@@ -101,12 +109,14 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
 			Instance instance = runResponse.instances().get(0);
 			String instanceId = instance.instanceId();
 
-			instance = waitForInstanceRunning(instanceId);
+		instance = waitForInstanceRunning(instanceId);
 
-			String vmName = conf.vmName != null ? conf.vmName : "";
-			MWVirtualMachine vm = new MWVirtualMachine(instanceId, vmName, instance.publicIpAddress());
-			vm.lastState = instance.state().name().toString();
-			return vm;
+		String vmName = conf.vmName != null ? conf.vmName : "";
+		MWVirtualMachine vm = new MWVirtualMachine(instanceId, vmName, instance.publicIpAddress());
+		vm.lastState = instance.state().name().toString();
+
+		registerVMInRegistry(vm);
+		return vm;
 
 		} catch (SdkException e) {
 			throw new MWCloudException("Failed to start VM: " + e.getMessage(), e);
@@ -126,6 +136,8 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
 					.instanceIds(vm_ref.vmId)
 					.build();
 			ec2Client.terminateInstances(terminateRequest);
+
+			unregisterVMFromRegistry(vm_ref);
 
 		} catch (SdkException e) {
 			throw new MWCloudException("Failed to delete VM: " + e.getMessage(), e);
@@ -188,7 +200,7 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
 
 		try {
 			Instant endTime = Instant.now();
-			Instant startTime = endTime.minusSeconds(seconds);
+			Instant startTime = endTime.minusSeconds(Math.max(300, seconds));
 
 			GetMetricStatisticsRequest request = GetMetricStatisticsRequest.builder()
 					.namespace("AWS/EC2")
@@ -199,13 +211,15 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
 							.build())
 					.startTime(startTime)
 					.endTime(endTime)
-					.period(seconds)
+					.period(Math.max(60, seconds))
 					.statistics(Statistic.AVERAGE)
 					.build();
 			GetMetricStatisticsResponse response = cloudWatchClient.getMetricStatistics(request);
 
 			if (response.datapoints() != null && !response.datapoints().isEmpty()) {
-				return response.datapoints().get(0).average();
+				Datapoint mostRecent = response.datapoints().stream()
+						.max(Comparator.comparing(Datapoint::timestamp)).get();
+				return mostRecent.average();
 			} else {
 				return 0.0;
 			}
@@ -216,7 +230,7 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
 	}
 
 	private Instance waitForInstanceRunning(String instanceId) throws MWCloudException {
-		int maxAttempts = 25;
+		int maxAttempts = 50;
 		int attempt = 0;
         Instance instance = describeInstance(instanceId);
 		while (attempt < maxAttempts) {
@@ -260,24 +274,23 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
 		}
 	}
 
-	private String resolveImageId(String imageName) throws MWCloudException {
+
+	private void registerVMInRegistry(MWVirtualMachine vm) throws MWCloudException {
 		try {
-			DescribeImagesRequest request = DescribeImagesRequest.builder()
-					.filters(Filter.builder()
-							.name("name")
-							.values(imageName)
-							.build())
-					.build();
+			String key = vm.vmId;
+			String value = "http://"+vm.address+":80/tweetservice/";
+			registryClient.putValue(REGISTRY_GROUP, REGISTRY_SERVICE, key, value);
+		} catch (MWWebServiceException e) {
+			throw new MWCloudException("Failed to register VM in registry: " + e.getMessage(), e);
+		}
+	}
 
-			DescribeImagesResponse response = ec2Client.describeImages(request);
-
-			if (response.images().isEmpty()) {
-				throw new MWCloudException("Image not found: " + imageName);
-			}
-			return response.images().get(0).imageId();
-
-		} catch (SdkException e) {
-			throw new MWCloudException("Failed to resolve image ID: " + e.getMessage(), e);
+	private void unregisterVMFromRegistry(MWVirtualMachine vm) throws MWCloudException {
+		try {
+			String key = vm.vmId;
+			registryClient.deleteValue(REGISTRY_GROUP, REGISTRY_SERVICE, key);
+		} catch (MWWebServiceException e) {
+			throw new MWCloudException("Failed to unregister VM from registry: " + e.getMessage(), e);
 		}
 	}
 

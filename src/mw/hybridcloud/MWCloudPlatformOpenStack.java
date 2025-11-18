@@ -1,5 +1,7 @@
 package mw.hybridcloud;
 
+import mw.client.MWWebServiceException;
+import mw.client.MWRegistryClient;
 import org.openstack4j.api.Builders;
 import org.openstack4j.api.OSClient.OSClientV3;
 import org.openstack4j.model.common.Identifier;
@@ -24,7 +26,10 @@ import java.util.List;
 public class MWCloudPlatformOpenStack implements MWCloudPlatform {
 
 	private final OSClientV3 osClient;
-
+    private final MWRegistryClient registryClient;
+    private static final String REGISTRY_GROUP = "gruppe8";
+    private static final String REGISTRY_SERVICE = "runningVms";
+    private static final String USER_DATA = "group=gruppe8-bucket;jar=MWTweetService.jar;class=mw.hybridcloud.MWTweetService;parameters=http://[::]";
 	public MWCloudPlatformOpenStack(String username, String password, String userDomainName,
 									String projectId, String authUrl) throws MWCloudException {
 		try {
@@ -34,6 +39,8 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
 					.credentials(username, password, Identifier.byName(userDomainName))
 					.scopeToProject(Identifier.byId(projectId))
 					.authenticate();
+
+            this.registryClient = new MWRegistryClient();
 
 		} catch (Exception e) {
 			throw new MWCloudException("Failed to authenticate with OpenStack: " + e.getMessage(), e);
@@ -55,20 +62,20 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
 			if (flavourId == null) {
                 flavourId = "6920733b-7246-4cb0-bc76-75369006aba7";
 			}
-            String userData = "";
-            if(conf.userData != null){
-                userData = conf.userData;
+            if(conf.userData == null){
+                conf.userData = USER_DATA;
             }
-            System.out.println(userData);
+            if(conf.vmName == null){
+                conf.vmName = "openstack-vm-" + System.currentTimeMillis();
+            }
 			ServerCreate sc = Builders.server()
-					.name(conf.vmName != null ? conf.vmName : "openstack-vm")
+					.name(conf.vmName)
 					.flavor(flavourId)
 					.image(imageId)
                     .keypairName("gruppe8")
                     .userData(Base64.getEncoder().encodeToString(conf.userData.getBytes()))
 					.build();
-
-			Server server = osClient.compute().servers().bootAndWaitActive(sc,25*5000);
+			Server server = osClient.compute().servers().bootAndWaitActive(sc,50*5000);
             String serverId = server.getId();
 
 			String floatingIp = allocateAndAssignFloatingIP(serverId);
@@ -77,6 +84,7 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
 					server.getName(),
 					floatingIp);
 			vm.lastState = server.getStatus().toString();
+            registerVMInRegistry(vm);
 			return vm;
 
 		} catch (Exception e) {
@@ -97,10 +105,31 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
 		try {
 			osClient.compute().servers().delete(vm_ref.vmId);
 
+            unregisterVMFromRegistry(vm_ref);
+
 		} catch (Exception e) {
 			throw new MWCloudException("Failed to delete VM: " + e.getMessage(), e);
 		}
 	}
+
+    private void registerVMInRegistry(MWVirtualMachine vm) throws MWCloudException {
+        try {
+            String key = vm.vmId;
+            String value = "http://"+vm.address+":80/tweetservice/";
+            registryClient.putValue(REGISTRY_GROUP, REGISTRY_SERVICE, key, value);
+        } catch (MWWebServiceException e) {
+            throw new MWCloudException("Failed to register VM in registry: " + e.getMessage(), e);
+        }
+    }
+
+    private void unregisterVMFromRegistry(MWVirtualMachine vm) throws MWCloudException {
+        try {
+            String key = vm.vmId;
+            registryClient.deleteValue(REGISTRY_GROUP, REGISTRY_SERVICE, key);
+        } catch (MWWebServiceException e) {
+            throw new MWCloudException("Failed to unregister VM from registry: " + e.getMessage(), e);
+        }
+    }
 
 	@Override
 	public List<MWVirtualMachine> listVMs() throws MWCloudException {
@@ -147,16 +176,14 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
                     .get();
 
             if (response.getStatus() != 200) {
-                System.err.println("Warning: Failed to get Gnocchi metrics: " + response.getStatus());
-                return null;
+                throw new MWCloudException("Failed to get Gnocchi metrics: HTTP " + response.getStatus());
             }
 
             MWGnocchiInstanceResource resource = response.readEntity(MWGnocchiInstanceResource.class);
 
             String cpuMetricId = resource.getMetrics().get("cpu");
             if (cpuMetricId == null) {
-                System.err.println("Warning: No CPU metric found for instance");
-                return null;
+                throw new MWCloudException("No CPU metric found for instance");
             }
             String startTime = java.time.Instant.now()
                     .minusSeconds(seconds)
@@ -172,8 +199,7 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
                     .get();
 
             if (metricsResponse.getStatus() != 200) {
-                System.err.println("Warning: Failed to get CPU measurements: " + metricsResponse.getStatus());
-                return null;
+                throw new MWCloudException("Failed to get CPU measurements: HTTP " + metricsResponse.getStatus());
             }
 
             List<List<Object>> measurements = metricsResponse.readEntity(
@@ -240,10 +266,6 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
         return ports.get(0).getId();
 	}
 
-	/**
-	 * Gets the external network ID (floating IP pool)
-	 * @return The external network ID or null if not found
-	 */
 	private String getExternalNetworkId() throws MWCloudException {
 		try {
 			List<? extends Network> networks = osClient.networking().network().list();
@@ -252,23 +274,12 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
 					return network.getId();
 				}
 			}
+			return null;
 		} catch (Exception e) {
-			//TODO
+			throw new MWCloudException("Failed to get external network ID: " + e.getMessage(), e);
 		}
-		return null;
 	}
 
-	private String getServerIpAddress(Server server) {
-		// Try to get the first available IP address from any network
-		if (server.getAddresses() != null && !server.getAddresses().getAddresses().isEmpty()) {
-			for (List<? extends org.openstack4j.model.compute.Address> addresses :
-					server.getAddresses().getAddresses().values()) {
-				if (!addresses.isEmpty()) {
-					return addresses.get(0).getAddr();
-				}
-			}
-		}
-		return null;
-	}
+
 
 }
