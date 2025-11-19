@@ -24,6 +24,12 @@ import org.openstack4j.openstack.OSFactory;
 
 import mw.client.MWWebServiceException;
 
+import javax.ws.rs.client.Client;
+import javax.ws.rs.client.ClientBuilder;
+import javax.ws.rs.client.WebTarget;
+import javax.ws.rs.core.GenericType;
+import javax.ws.rs.core.MediaType;
+import javax.ws.rs.core.Response;
 
 
 public class MWCloudPlatformOpenStack implements MWCloudPlatform {
@@ -38,20 +44,13 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
     private static final String DEF_REG_GROUP = "gruppe8";
     private static final String DEF_REG_SERVICE = "tweetservice";
 
-    public MWCloudPlatformOpenStack() throws MWCloudException {
+    public MWCloudPlatformOpenStack(String userName , String password, String userDomainName , String projectId ,
+                                    String authUrl) throws MWCloudException {
         try {
-            String authUrl = requireEnv("OS_AUTH_URL");
-            String user = requireEnv("OS_USERNAME");
-            String password = requireEnv("OS_PASSWORD");
-            String domain = requireEnv("OS_USER_DOMAIN_NAME");
-            String project = requireEnv("OS_PROJECT_NAME");
-            String projectDomain = System.getenv("OS_PROJECT_DOMAIN_NAME");
-
             this.os = OSFactory.builderV3()
                     .endpoint(authUrl)
-                    .credentials(user, password, Identifier.byName(domain))
-                    .scopeToProject(Identifier.byName(project), 
-                                    projectDomain == null ? Identifier.byName(domain) : Identifier.byName(projectDomain))
+                    .credentials(userName, password, Identifier.byName(userDomainName))
+                    .scopeToProject(Identifier.byId(projectId))
                     .authenticate();
 
                     this.registryClient = new mw.client.MWRegistryClient();
@@ -64,6 +63,9 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
 
     @Override
     public MWVirtualMachine startVM(MWVirtualMachineConfig conf) throws MWCloudException {
+        conf.imageId = "6ee14d97-0b73-4c53-853d-e82787472761";
+        conf.flavorName = "i4.tiny";
+        conf.networkName = "internal";
         Objects.requireNonNull(conf, "Konfiguration darf nicht null sein.");
         if (isBlank(conf.vmName)) throw new MWCloudException("vmName ist erforderlich.");
 
@@ -144,36 +146,62 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
 
     @Override
     public Double getCPUUsage(MWVirtualMachine vm, int seconds) throws MWCloudException {
-        if (vm == null || isBlank(vm.vmId))
-        throw new MWCloudException("Ungültige VM-Referenz.");
+        try {
 
-		try {
-			Instant end = Instant.now();
-			Instant start = end.minusSeconds(seconds);
+            Client client = ClientBuilder.newClient();
 
-			// CPU-Metriken abrufen
-			List<? extends Sample> samples = (List<? extends Sample>) os.telemetry().meters()
-					.samples("cpu_util"); 
+            String gnocchiUrl = "https://i4cloud1.informatik.uni-erlangen.de:8041"; //TODO Over service catalogue
+            WebTarget target = client.target(gnocchiUrl)
+                    .path("v1/resource/instance/" + vm.vmId);
 
-			if (samples == null || samples.isEmpty()) {
-				return null;
-			}
 
-			double sum = 0.0;
-			int count = 0;
-			for (Sample s : samples) {
-				if (s.getResourceId().equals(vm.vmId)) {
-					try {
-						sum += Double.parseDouble(s.getVolume().toString());
-						count++;
-					} catch (NumberFormatException ignored) { }
-				}
-			}
-			return count == 0 ? null : sum / count;
+            String token = os.getToken().getId();
+            Response response = target.request(MediaType.APPLICATION_JSON)
+                    .header("X-Auth-Token", token)
+                    .get();
 
-		} catch (Exception e) {
-			throw new MWCloudException("Fehler beim Abrufen der CPU-Auslastung: " + e.getMessage(), e);
-		}
+            if (response.getStatus() != 200) {
+                throw new MWCloudException("Failed to get Gnocchi metrics: HTTP " + response.getStatus());
+            }
+
+            MWGnocchiInstanceResource resource = response.readEntity(MWGnocchiInstanceResource.class);
+
+            String cpuMetricId = resource.getMetrics().get("cpu");
+            if (cpuMetricId == null) {
+                throw new MWCloudException("No CPU metric found for instance");
+            }
+            String startTime = java.time.Instant.now()
+                    .minusSeconds(seconds)
+                    .toString();
+
+            WebTarget metricsTarget = client.target(gnocchiUrl)
+                    .path("v1/metric/" + cpuMetricId + "/measures")
+                    .queryParam("start", startTime)
+                    .queryParam("aggregation", "mean");
+
+            Response metricsResponse = metricsTarget.request(MediaType.APPLICATION_JSON)
+                    .header("X-Auth-Token", token)
+                    .get();
+
+            if (metricsResponse.getStatus() != 200) {
+                throw new MWCloudException("Failed to get CPU measurements: HTTP " + metricsResponse.getStatus());
+            }
+
+            List<List<Object>> measurements = metricsResponse.readEntity(
+                    new GenericType<>() {});
+
+            if (measurements.isEmpty()) {
+                return 0.0;
+            }
+            List<Object> lastMeasurement = measurements.get(measurements.size() - 1);
+            Number cpuValue = (Number) lastMeasurement.get(2);
+            return cpuValue.doubleValue() / 10E9;
+
+        } catch (Exception e) {
+            throw new MWCloudException("Failed to get CPU metrics: " + e.getMessage(), e);
+        }
+
+
     }
 
 

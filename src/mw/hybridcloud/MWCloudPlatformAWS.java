@@ -26,7 +26,7 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
 	private final MWRegistryClient registryClient;
 	private final String REGION = "eu-west-1";
 	private static final String REGISTRY_GROUP = "gruppe8";
-	private static final String REGISTRY_SERVICE = "runningVms";
+	private static final String REGISTRY_SERVICE = "tweetservice";
     private static final String USER_DATA = "group=gruppe8-bucket;jar=MWTweetService.jar;class=mw.hybridcloud.MWTweetService;parameters=http://[::]";
 
 	public MWCloudPlatformAWS(String accessKeyId, String secretAccessKey) throws MWCloudException {
