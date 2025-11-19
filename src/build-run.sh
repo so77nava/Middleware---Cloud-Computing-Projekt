@@ -39,7 +39,7 @@ echo "Build completed. Classes are in $OUT_DIR"
 
 CLASS_NAME="$1"
 if [ "$CLASS_NAME" = "mw.client.MWRegistryClient" ]; then
-  export MW_REG_USER=qi74wiqe
-  export MW_REG_PASS=uinpvnewio
+  export MW_REG_USER=so77nava
+  export MW_REG_PASS=rhpcvkthds
 fi
 java -cp "build:$LIB_DIR/*" "$CLASS_NAME"

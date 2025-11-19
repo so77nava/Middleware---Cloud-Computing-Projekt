@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 
 import org.openstack4j.api.Builders;
@@ -15,17 +16,28 @@ import org.openstack4j.model.common.Identifier;
 import org.openstack4j.model.compute.Server;
 import org.openstack4j.model.compute.Server.Status;
 import org.openstack4j.model.compute.ServerCreate;
+import org.openstack4j.model.network.NetFloatingIP;
+import org.openstack4j.model.network.Port;
+import org.openstack4j.model.network.options.PortListOptions;
 import org.openstack4j.model.telemetry.Sample;
 import org.openstack4j.openstack.OSFactory;
+
+import mw.client.MWWebServiceException;
+
+
 
 public class MWCloudPlatformOpenStack implements MWCloudPlatform {
 
     private OSClient.OSClientV3 os;
 
-    /**
-     * Standardkonstruktor: Liest OpenStack-Parameter aus den
-     * Umgebungsvariablen (z. B. durch "source openrc.sh").
-     */
+    private final mw.client.MWRegistryClient registryClient;
+
+    private final String regGroup;
+    private final String regService;
+
+    private static final String DEF_REG_GROUP = "gruppe8";
+    private static final String DEF_REG_SERVICE = "tweetservice";
+
     public MWCloudPlatformOpenStack() throws MWCloudException {
         try {
             String authUrl = requireEnv("OS_AUTH_URL");
@@ -41,6 +53,10 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
                     .scopeToProject(Identifier.byName(project), 
                                     projectDomain == null ? Identifier.byName(domain) : Identifier.byName(projectDomain))
                     .authenticate();
+
+                    this.registryClient = new mw.client.MWRegistryClient();
+                    this.regGroup = System.getenv().getOrDefault("MW_TWEET_GROUP", DEF_REG_GROUP);
+                    this.regService = System.getenv().getOrDefault("MW_TWEET_SERVICE", DEF_REG_SERVICE);
         } catch (Exception e) {
             throw new MWCloudException("Fehler bei der OpenStack-Authentifizierung: " + e.getMessage(), e);
         }
@@ -56,13 +72,11 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
             String flavorId = getFlavorId(conf);
             String networkId = getNetworkId(conf);
 
-            String userDataB64 = null;
-            if (!isBlank(conf.userData)) {
-                userDataB64 = Base64.getEncoder()
-                        .encodeToString(conf.userData.getBytes(StandardCharsets.UTF_8));
-            }
+            conf.userData = "group=gruppe8-bucket;jar=MWTweetService.jar;class=mw.hybridcloud.MWTweetService;parameters=http://[::]";
 
-            // Server-Objekt vorbereiten
+            String userDataB64 = Base64.getEncoder()
+                    .encodeToString(conf.userData.getBytes(StandardCharsets.UTF_8));
+
             ServerCreate sc = Builders.server()
                     .name(conf.vmName)
                     .flavor(flavorId)
@@ -72,18 +86,19 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
                     .userData(userDataB64)
                     .build();
 
-            // Server starten
             Server server = os.compute().servers().boot(sc);
 
-            // Warten bis Status ACTIVE erreicht ist
             waitForServerStatus(server.getId(), Status.ACTIVE, 600);
 
-            // Floating-IP (optional) abrufen oder zuweisen
-            String ip = getPublicIp(server.getId());
+            String ip = getPublicIp(server);
 
             MWVirtualMachine vm = new MWVirtualMachine(server.getId(), conf.vmName, ip);
             vm.lastState = "running";
+            
+            registerTweetVM(vm, conf);
+            
             return vm;
+
 
         } catch (Exception e) {
             throw new MWCloudException("Fehler beim Starten einer OpenStack-VM: " + e.getMessage(), e);
@@ -100,6 +115,7 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
             if (!resp.isSuccess()) {
                 throw new MWCloudException("Fehler beim Löschen: " + resp.getFault());
             }
+            unregisterTweetVM(vmRef);
         } catch (ResponseException e) {
             throw new MWCloudException("OpenStack-Fehler beim Löschen: " + e.getMessage(), e);
         }
@@ -132,19 +148,17 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
         throw new MWCloudException("Ungültige VM-Referenz.");
 
 		try {
-			// Start-/Endzeitpunkt festlegen
 			Instant end = Instant.now();
 			Instant start = end.minusSeconds(seconds);
 
 			// CPU-Metriken abrufen
 			List<? extends Sample> samples = (List<? extends Sample>) os.telemetry().meters()
-					.samples("cpu_util"); // Standardmetername
+					.samples("cpu_util"); 
 
 			if (samples == null || samples.isEmpty()) {
 				return null;
 			}
 
-			// Durchschnitt über alle Werte bilden
 			double sum = 0.0;
 			int count = 0;
 			for (Sample s : samples) {
@@ -214,10 +228,22 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
         }
     }
 
-    private String getPublicIp(String serverId) {
-        Server s = os.compute().servers().get(serverId);
-        String ip = firstAddress(s);
-        return ip == null ? "" : ip;
+    private String getPublicIp(Server server) {
+
+        NetFloatingIP availableIP = null;
+        List<? extends NetFloatingIP> floatingIPs = os.networking().floatingip().list();
+
+        for (NetFloatingIP ip : floatingIPs) {
+            if (ip.getPortId() == null || ip.getPortId().isEmpty()) {
+                availableIP = ip;
+                break;
+            }
+        }
+        List<? extends Port> ports = os.networking().port().list(PortListOptions.create().deviceId(server.getId()));
+
+        os.networking().floatingip().associateToPort(availableIP.getId(), ports.get(0).getId() );
+
+        return availableIP.getFloatingIpAddress();
     }
 
     private String firstAddress(Server s) {
@@ -239,5 +265,41 @@ public class MWCloudPlatformOpenStack implements MWCloudPlatform {
 
     private static boolean isBlank(String s) {
         return s == null || s.trim().isEmpty();
+    }
+
+    private void registerTweetVM(MWVirtualMachine vm, MWVirtualMachineConfig conf) {
+        if (vm == null || isBlank(vm.vmId) || isBlank(vm.address)) {
+            return;
+        }
+
+        if (conf != null && conf.userData != null) {
+            String ud = conf.userData.toLowerCase(Locale.ROOT);
+            if (!ud.contains("tweetservice") && !ud.contains("mwtweetservice")) {
+                return;
+            }
+        }
+
+        String key = vm.vmId;
+        String url = "http://" + vm.address + ":80/tweetservice";
+
+        try {
+            registryClient.putValue(regGroup, regService, key, url);
+            System.out.println("In Registry eingetragen: [" + key + "] -> " + url);
+        } catch (MWWebServiceException e) {
+            System.err.println("Fehler beim Registry-Register für VM " + vm.vmId + ": " + e.getMessage());
+        }
+    }
+
+    private void unregisterTweetVM(MWVirtualMachine vm) {
+        if (vm == null || isBlank(vm.vmId)) {
+            return;
+        }
+        String key = vm.vmId;
+        try {
+            registryClient.deleteValue(regGroup, regService, key);
+            System.out.println("Aus Registry entfernt: [" + key + "]");
+        } catch (MWWebServiceException e) {
+            System.err.println("Fehler beim Registry-Unregister für VM " + vm.vmId + ": " + e.getMessage());
+        }
     }
 }

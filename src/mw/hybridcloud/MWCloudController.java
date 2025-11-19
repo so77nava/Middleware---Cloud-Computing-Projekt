@@ -1,5 +1,6 @@
 package mw.hybridcloud;
 
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -8,45 +9,33 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/**
- * Interaktive Shell zur Ansteuerung der Hybrid-Cloud.
- *
- * Unterstützte Befehle:
- *   help
- *   set-platform <aws|osc>
- *   start-vm key=value ...
- *   delete-vm <vmId|vmName>
- *   list-vms
- *   get-cpu <vmId|vmName> <seconds>
- *
- * Wichtige Defaults (aus Aufgabenstellung / Handout):
- *   - AWS:   Region eu-west-1 (über SDK-Defaults), Instanztyp t2.nano, AMI ami-0b44ee2dcf07ee291
- *   - OSC:   Netzwerk "internal", Flavor "i4.tiny", Image "debian-example"
- *
- * Hinweise:
- *   - start-vm erwartet provider-agnostische Felder in MWVirtualMachineConfig (imageId/Name, flavorName, networkId/Name, keyName, securityGroup, userData, vmName).
- *   - Für AWS sollten mind. imageId (AMI), subnetId (als networkId), keyName und (optional) securityGroup gesetzt sein.
- *   - Für OpenStack reichen Name, Image/Flavor/Netz (per Name oder ID).
- */
 public class MWCloudController {
 
-    private MWCloudPlatform platform = null;           // aktuell aktive Plattform (aws oder osc)
-    private MWCloudPlatform aws = null;                // AWS-Implementierung
-    private MWCloudPlatform osc = null;                // OpenStack-Implementierung
+    private MWCloudPlatform platform = null;
+    
+    
+    private MWCloudPlatform aws = null;                
+    private MWCloudPlatform osc = null;               
 
-    // ---- Provider-Defaults gemäß Aufgabenblatt ----
     // AWS
-    private static final String DEF_AWS_IMAGE_ID = "ami-0b44ee2dcf07ee291"; // Region eu-west-1
+    private static final String DEF_AWS_IMAGE_ID = "ami-0b44ee2dcf07ee291"; 
     private static final String DEF_AWS_FLAVOR    = "t2.nano";
+
 
     // OpenStack
     private static final String DEF_OSC_IMAGE_NAME = "debian-example";
     private static final String DEF_OSC_FLAVOR     = "i4.tiny";
     private static final String DEF_OSC_NET_NAME   = "internal";
 
+    //private final mw.client.MWRegistryClient registryClient;
+
+    //private final String regGroup;
+    //private final String regService;
+
+    //private static final String DEF_REG_GROUP = "gruppe8";
+    //private static final String DEF_REG_SERVICE = "tweetservice";
+
     public MWCloudController() {
-        // Provider initialisieren (Auth findet plattformspezifisch im jeweiligen Konstruktor statt)
-        // → Für AWS: DefaultCredentialsProvider/Region; Für OpenStack: in deiner MWCloudPlatformOpenStack im Konstruktor
         try {
             this.aws = new MWCloudPlatformAWS();
         } catch (Throwable t) {
@@ -58,24 +47,14 @@ public class MWCloudController {
             System.err.println("[WARN] OpenStack-Provider konnte nicht initialisiert werden: " + t.getMessage());
         }
 
-        // Standardmäßig keine Plattform gesetzt; der/die Nutzer:in wählt mit set-platform.
+        /*this.registryClient = new mw.client.MWRegistryClient();
+        this.regGroup = System.getenv().getOrDefault("MW_TWEET_GROUP", DEF_REG_GROUP);
+        this.regService = System.getenv().getOrDefault("MW_TWEET_SERVICE", DEF_REG_SERVICE);*/
+
         this.platform = null;
     }
 
-    /**
-     * Startet eine VM auf der aktiven Plattform.
-     * Nutzung:
-     *   start-vm vmName=<name> [imageId=<id>|imageName=<name>] [flavorName=<t>]
-     *            [networkId=<id>|networkName=<name>] [securityGroup=<sg>] [keyName=<key>]
-     *            [userData=<semicolon-separated KVPs>]
-     *
-     * Beispiele:
-     *   # AWS (Subnet als networkId, SG optional, Key Pflicht):
-     *   start-vm vmName=aws-demo imageId=ami-0b44ee2dcf07ee291 keyName=gruppeX networkId=subnet-abc123 securityGroup=sg-ff00aa userData=group=gruppeX-bkt;jar=MWTweetService.jar;class=mw.tweet.MWTweetService;parameters=http://0.0.0.0:8080/tweetservice
-     *
-     *   # OpenStack (per Namen):
-     *   start-vm vmName=osc-demo imageName=debian-example flavorName=i4.tiny networkName=internal
-     */
+
     private void startVM(String[] args) throws MWCloudException {
         ensurePlatformSelected();
 
@@ -93,23 +72,22 @@ public class MWCloudController {
         conf.flavorId     = kv.get("flavorid");
 
         // Netzwerk
-        conf.networkId    = kv.get("networkid");    // AWS: Subnet-ID
-        conf.networkName  = kv.get("networkname");  // OpenStack: Netzname
+        conf.networkId    = kv.get("networkid");    
+        conf.networkName  = kv.get("networkname");  
 
         // Security / Keys / UserData
         conf.securityGroup= kv.get("securitygroup");
         conf.keyName      = kv.get("keyname");
         conf.userData     = kv.get("userdata");
 
-        // Providerabhängige sinnvolle Defaults setzen, wenn nicht angegeben
+
         if (platform instanceof MWCloudPlatformAWS) {
             if (isBlank(conf.imageId)) {
-                conf.imageId = DEF_AWS_IMAGE_ID; // Default-AMI laut Aufgabenstellung
+                conf.imageId = DEF_AWS_IMAGE_ID; 
             }
             if (isBlank(conf.flavorName)) {
                 conf.flavorName = DEF_AWS_FLAVOR;
             }
-            // Hinweis: Für AWS muss networkId typischerweise die Subnet-ID sein (kein Default hier).
         } else if (platform instanceof MWCloudPlatformOpenStack) {
             if (isBlank(conf.imageName) && isBlank(conf.imageId)) {
                 conf.imageName = DEF_OSC_IMAGE_NAME;
@@ -122,22 +100,17 @@ public class MWCloudController {
             }
         }
 
-        // Minimale Plausibilitätschecks
         if (isBlank(conf.vmName)) {
             throw new MWCloudException("vmName fehlt (vmName=<name>).");
         }
 
-        // VM starten (blockierend laut Aufgabenstellung) und Ergebnis ausgeben
         MWVirtualMachine vm = platform.startVM(conf);
         System.out.println("VM gestartet:");
         printVMLine(vm);
+
+        //registerTweetVM(vm, conf);
     }
 
-    /**
-     * Löscht/terminiert eine VM anhand ID oder Name.
-     * Nutzung:
-     *   delete-vm <vmId|vmName>
-     */
     private void deleteVM(String[] args) throws MWCloudException {
         ensurePlatformSelected();
         if (args.length < 2) {
@@ -150,20 +123,16 @@ public class MWCloudController {
             throw new MWCloudException("Keine passende VM gefunden für: " + ref);
         }
 
+        //unregisterTweetVM(target);
+
         platform.deleteVM(target);
         System.out.println("VM terminiert: " + target.vmId + " (" + target.vmName + ")");
     }
 
-    /**
-     * Listet VMs der aktiven Plattform.
-     * Nutzung:
-     *   list-vms
-     */
     private void listVMs(String[] args) throws MWCloudException {
         ensurePlatformSelected();
         List<MWVirtualMachine> vms = platform.listVMs();
 
-        // Tabellarische Ausgabe
         System.out.printf("%-20s %-20s %-16s %-12s%n", "ID", "NAME", "PUBLIC_IP", "STATE");
         System.out.println("--------------------------------------------------------------------------------");
         for (MWVirtualMachine vm : vms) {
@@ -176,11 +145,7 @@ public class MWCloudController {
         System.out.println( (vms == null ? 0 : vms.size()) + " VM(s).");
     }
 
-    /**
-     * Fragt die CPU-Auslastung (Durchschnitt im Zeitfenster) ab.
-     * Nutzung:
-     *   get-cpu <vmId|vmName> <seconds>
-     */
+
     private void getCPUUsage(String[] args) throws MWCloudException {
         ensurePlatformSelected();
         if (args.length < 3) {
@@ -207,6 +172,23 @@ public class MWCloudController {
         }
     }
 
+    private void listTweetTargets() {
+        MWTweetTargetSource source = new MWTweetTargetSource();
+        List<String> targets = source.queryTweetTargets();
+        if (targets == null) {
+            System.out.println("Fehler beim Abfragen der Tweet-Targets (Registry).");
+            return;
+        }
+        if (targets.isEmpty()) {
+            System.out.println("Keine Tweet-Targets in der Registry vorhanden.");
+            return;
+        }
+        System.out.println("Registrierte Tweet-Targets:");
+        for (String t : targets) {
+            System.out.println("  " + t);
+        }
+    }
+
     private void setPlatform(String[] args) {
         if(args.length < 2) throw new IllegalArgumentException("Usage: set-platform <platform (i.e. AWS|(OPENSTACK|OSC)>");
 
@@ -229,10 +211,10 @@ public class MWCloudController {
     }
 
     public void shell() {
-        // Eingabe lesen und Befehle ausführen
+        // Create input reader and process commands
         BufferedReader commandLine = new BufferedReader(new InputStreamReader(System.in));
         while(true) {
-            // Prompt abhängig von aktiver Plattform
+            // print prompt
             if (platform instanceof MWCloudPlatformOpenStack)
                 System.out.print("[OSC]> ");
             else if (platform instanceof MWCloudPlatformAWS)
@@ -242,7 +224,7 @@ public class MWCloudController {
 
             System.out.flush();
 
-            // Nächste Zeile lesen
+            // Read next line
             String command;
             try {
                 command = commandLine.readLine();
@@ -252,12 +234,12 @@ public class MWCloudController {
             if(command == null) break;
             if(command.isEmpty()) continue;
 
-            // Kommandoparse
+            // Prepare command
             String[] args = command.split(" ");
             if(args.length == 0) continue;
             args[0] = args[0].toLowerCase();
 
-            // Verarbeitung
+            //  Process command
             try {
                 boolean loop = processCommand(args);
                 if(!loop) break;
@@ -269,7 +251,7 @@ public class MWCloudController {
             }
         }
 
-        // Reader schließen
+        // Close input reader
         try {
             commandLine.close();
         } catch(IOException ioe) {
@@ -314,6 +296,9 @@ public class MWCloudController {
             case "ls":
                 listVMs(args);
                 break;
+            case "list-targets":
+            case "lt":
+                listTweetTargets();
             case "get-cpu":
             case "get-cpuu":
             case "get-cpuusage":
@@ -336,26 +321,23 @@ public class MWCloudController {
         cloudController.shell();
     }
 
-    // -----------------------------
-    // Hilfsfunktionen (intern)
-    // -----------------------------
+    // Hilfsfunktionen 
 
-    // Prüft, ob eine Plattform gewählt wurde
     private void ensurePlatformSelected() {
         if (platform == null) {
             throw new IllegalArgumentException("Keine Plattform gewählt. Bitte zuerst 'set-platform <aws|osc>' ausführen.");
         }
     }
 
-    // Sucht VM per ID oder (falls eindeutig) per Name
+
     private MWVirtualMachine resolveVmByIdOrName(String ref) throws MWCloudException {
         List<MWVirtualMachine> vms = platform.listVMs();
 
-        // 1) Direkter ID-Treffer
+
         for (MWVirtualMachine vm : vms) {
             if (ref.equals(vm.vmId)) return vm;
         }
-        // 2) Eindeutiger Name
+
         MWVirtualMachine byName = null;
         for (MWVirtualMachine vm : vms) {
             if (ref.equals(vm.vmName)) {
@@ -368,7 +350,6 @@ public class MWCloudController {
         return byName;
     }
 
-    // key=value-Argumente ab Offset parsen; Keys in Kleinbuchstaben
     private Map<String, String> parseKeyValueArgs(String[] args, int startIdx) {
         Map<String, String> map = new HashMap<>();
         for (int i = startIdx; i < args.length; i++) {
@@ -376,7 +357,6 @@ public class MWCloudController {
             if (token.isEmpty()) continue;
             int eq = token.indexOf('=');
             if (eq <= 0 || eq == token.length()-1) {
-                // Ein-Wort-Argument ignorieren (könnte ein Tippfehler sein)
                 continue;
             }
             String k = token.substring(0, eq).trim().toLowerCase(Locale.ROOT);
@@ -398,4 +378,41 @@ public class MWCloudController {
     private static String nonNull(String s) {
         return s == null ? "" : s;
     }
+
+    /*private void registerTweetVM(MWVirtualMachine vm, MWVirtualMachineConfig conf) {
+        if (vm == null || isBlank(vm.vmId) || isBlank(vm.address)) {
+            return;
+        }
+
+        if (conf != null && conf.userData != null) {
+            String ud = conf.userData.toLowerCase(Locale.ROOT);
+            if (!ud.contains("tweetservice") && !ud.contains("mwtweetservice")) {
+                return;
+            }
+        }
+
+        String key = vm.vmId;
+        String url = "http://" + vm.address + ":80/tweetservice";
+
+        try {
+            registryClient.putValue(regGroup, regService, key, url);
+            System.out.println("In Registry eingetragen: [" + key + "] -> " + url);
+        } catch (MWWebServiceException e) {
+            System.err.println("Fehler beim Registry-Register für VM " + vm.vmId + ": " + e.getMessage());
+        }
+    }
+
+    private void unregisterTweetVM(MWVirtualMachine vm) {
+        if (vm == null || isBlank(vm.vmId)) {
+            return;
+        }
+        String key = vm.vmId;
+        try {
+            registryClient.deleteValue(regGroup, regService, key);
+            System.out.println("Aus Registry entfernt: [" + key + "]");
+        } catch (MWWebServiceException e) {
+            System.err.println("Fehler beim Registry-Unregister für VM " + vm.vmId + ": " + e.getMessage());
+        }
+    }*/
+
 }

@@ -35,39 +35,22 @@ import software.amazon.awssdk.services.ec2.model.TerminateInstancesResponse;
 import software.amazon.awssdk.services.ec2.waiters.Ec2Waiter;
 
 
-/**
- * AWS-Implementierung der Cloud-Plattform.
- *
- * Annahmen/Ziel:
- * - Verwendet das Default-Credential- und -Region-Handling des AWS SDK (z. B. aus ~/.aws/credentials und ~/.aws/config).
- * - Blockierendes Starten bis Zustand "running" erreicht ist und eine (öffentliche) IP-Adresse vorliegt.
- * - Auflisten und Löschen von Instanzen über dieselbe Schnittstelle.
- * - Optional: CPU-Auslastung über CloudWatch (Average CPUUtilization) für ein Zeitfenster.
- *
- * Wichtige Zuordnung aus MWVirtualMachineConfig:
- * - imageId        → AMI-ID (z. B. "ami-0123456789abcdef0")
- * - keyName        → Name des Keypairs
- * - securityGroup  → Security-Group (ID "sg-..." bevorzugt; Name wird als Fallback unterstützt)
- * - networkId      → Subnet-ID (z. B. "subnet-...")
- * - flavorName     → EC2-Instanztyp als String (z. B. "t2.nano"). Wenn leer → Default t2.nano
- * - userData       → wird Base64-kodiert an EC2 übergeben
- */
+
 public class MWCloudPlatformAWS implements MWCloudPlatform {
 
-    // Standard-Timeouts und Polling-Intervalle für blockierende Operationen
-    //private static final Duration START_TIMEOUT = Duration.ofMinutes(10);
+
     private static final Duration PUBLIC_IP_TIMEOUT = Duration.ofMinutes(5);
 
     private final Region region;
     private final Ec2Client ec2;
     private final CloudWatchClient cloudWatch;
 
+
     public MWCloudPlatformAWS() {
         Region detected = Region.of(System.getenv().getOrDefault("AWS_REGION",
                 System.getProperty("aws.region", "eu-west-1")));
         this.region = detected;
 
-        // Anmerkung: DefaultCredentialsProvider liest Profile, Env Vars, EC2/ECS-Rollen usw.
         this.ec2 = Ec2Client.builder()
                 .region(region)
                 .credentialsProvider(DefaultCredentialsProvider.create())
@@ -93,14 +76,11 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
                 isBlank(conf.flavorName) ? "t2.nano" : conf.flavorName
         );
 
-        String userDataB64 = null;
-        if (!isBlank(conf.userData)) {
-            userDataB64 = Base64.getEncoder()
-                    .encodeToString(conf.userData.getBytes(StandardCharsets.UTF_8));
-        }
+        conf.userData = "group=gruppe8-bucket;jar=MWTweetService.jar;class=mw.hybridcloud.MWTweetService;parameters=http://[::]";
+        String userDataB64 = Base64.getEncoder()
+                .encodeToString(conf.userData.getBytes(StandardCharsets.UTF_8));
 
         try {
-            // --- RunInstancesRequest vorbereiten ---
             RunInstancesRequest.Builder runReq = RunInstancesRequest.builder()
                     .imageId(conf.imageId)
                     .instanceType(instanceType)
@@ -109,41 +89,32 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
                     .keyName(conf.keyName)
                     .subnetId(conf.networkId);
 
-            // Security Group: bevorzugt ID (sg-...), sonst Gruppenname
             if (!isBlank(conf.securityGroup)) {
                 if (conf.securityGroup.startsWith("sg-")) {
                     runReq = runReq.securityGroupIds(conf.securityGroup);
                 } else {
-                    // Fallback (für Classic/ältere Setups). In VPC-Umgebungen sind IDs üblich.
                     runReq = runReq.securityGroups(conf.securityGroup);
                 }
             }
 
-            if (userDataB64 != null) {
                 runReq = runReq.userData(userDataB64);
-            }
 
-            // --- Instanz starten ---
             RunInstancesResponse runResp = ec2.runInstances(runReq.build());
             String instanceId = runResp.instances().get(0).instanceId();
 
-            // "Name"-Tag setzen (damit listVMs() den Namen anzeigen kann)
             createNameTag(instanceId, conf.vmName);
 
-            // --- Blockierendes Warten bis "running" ---
+
             Ec2Waiter waiter = Ec2Waiter.create();
             WaiterResponse<DescribeInstancesResponse> runningWait =
                     waiter.waitUntilInstanceRunning(DescribeInstancesRequest.builder()
                             .instanceIds(instanceId).build());
 
-            // Prüfen, ob der Waiter erfolgreich war
             runningWait.matched().response().orElseThrow(() ->
                     new MWCloudException("Instanz wurde nicht 'running' innerhalb des AWS-Waiters."));
 
-            // --- Optional: auf Public IP warten (wenn benötigt) ---
             String publicIp = waitForPublicIp(instanceId, PUBLIC_IP_TIMEOUT);
 
-            // Rückgabeobjekt bauen
             MWVirtualMachine vm = new MWVirtualMachine(instanceId, conf.vmName, publicIp == null ? "" : publicIp);
             vm.lastState = "running";
             return vm;
@@ -170,12 +141,13 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
                     .build();
             TerminateInstancesResponse resp = ec2.terminateInstances(req);
 
-            // Optional: bis "terminated" warten (robusteres Verhalten)
             Ec2Waiter waiter = Ec2Waiter.create();
             WaiterResponse<DescribeInstancesResponse> termWait =
                     waiter.waitUntilInstanceTerminated(DescribeInstancesRequest.builder()
                             .instanceIds(vmRef.vmId).build());
-            termWait.matched(); // löst ggf. Exception aus, wenn fehlgeschlagen
+            termWait.matched();
+
+            
 
         } catch (SdkServiceException e) {
             throw new MWCloudException("Fehler beim Terminieren der Instanz: " + e.getMessage(), e);
@@ -189,7 +161,6 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
         try {
             List<MWVirtualMachine> result = new ArrayList<>();
 
-            // Wir listen nur "sichtbare" Instanzen – ohne Filter: alle in der Region
             DescribeInstancesRequest req = DescribeInstancesRequest.builder().build();
             DescribeInstancesResponse resp = ec2.describeInstances(req);
 
@@ -214,7 +185,7 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
 
     @Override
     public Double getCPUUsage(MWVirtualMachine vm, int seconds) throws MWCloudException {
-        // Sie fragt den Durchschnitt der CPU-Utilization (%) im angegebenen Zeitfenster ab.
+
         if (vm == null || isBlank(vm.vmId)) {
             throw new MWCloudException("VM-Referenz oder vmId ist ungültig.");
         }
@@ -226,14 +197,12 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
             Instant end = Instant.now();
             Instant start = end.minusSeconds(seconds);
 
-            // CloudWatch: Namespace/AWS/EC2, Metrik CPUUtilization, Dimension InstanceId
             Dimension dim = Dimension.builder()
                     .name("InstanceId")
                     .value(vm.vmId)
                     .build();
 
-            // Period: wähle kleinsten sinnvollen Schritt (mind. 60s bei Standardauflösung)
-            int period = Math.max(60, seconds / 5); // grobe Heuristik: 5 Datenpunkte
+            int period = Math.max(60, seconds / 5); 
 
             GetMetricStatisticsRequest req = GetMetricStatisticsRequest.builder()
                     .namespace("AWS/EC2")
@@ -248,10 +217,9 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
             GetMetricStatisticsResponse resp = cloudWatch.getMetricStatistics(req);
             List<Datapoint> dps = resp.datapoints();
             if (dps == null || dps.isEmpty()) {
-                return null; // Keine Daten verfügbar (z. B. Instanz zu frisch)
+                return null; 
             }
 
-            // Durchschnitt über die gemeldeten "Average"-Werte bilden
             double sum = 0.0;
             int n = 0;
             for (Datapoint dp : dps) {
@@ -270,7 +238,6 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
     }
 
 
-    // Wartet bis eine Public IPv4 zugewiesen ist oder bis Timeout erreicht ist.
     private String waitForPublicIp(String instanceId, Duration timeout) throws InterruptedException, MWCloudException {
         Instant deadline = Instant.now().plus(timeout);
 
@@ -285,7 +252,6 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
                     if (ip != null && !ip.isEmpty()) {
                         return ip;
                     }
-                    // Falls Instanz einen "negativen" Zustand erreicht → früh abbrechen
                     if (in.state().name() == InstanceStateName.TERMINATED
                             || in.state().name() == InstanceStateName.SHUTTING_DOWN
                             || in.state().name() == InstanceStateName.STOPPED
@@ -296,11 +262,9 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
             }
             Thread.sleep(3000);
         }
-        // Kein harter Fehler – manche Setups haben absichtlich keine öffentliche IP.
         return null;
     }
 
-    // Setzt das Name-Tag für die Instanz (wichtig für listVMs() → vmName).
     private void createNameTag(String instanceId, String name) {
         if (isBlank(name)) return;
         CreateTagsRequest tagReq = CreateTagsRequest.builder()
@@ -310,7 +274,7 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
         CreateTagsResponse ignored = ec2.createTags(tagReq);
     }
 
-    // Extrahiert den "Name"-Tag aus einer Instanz (oder liefert die InstanceId als Fallback).
+
     private String extractNameTag(Instance in) {
         if (in == null || in.tags() == null) return in == null ? "" : in.instanceId();
         for (Tag t : in.tags()) {
@@ -319,7 +283,6 @@ public class MWCloudPlatformAWS implements MWCloudPlatform {
         return in.instanceId();
     }
 
-    // Mappt den EC2-Zustand in ein einfaches, plattformunabhängiges Label.
     private String mapState(InstanceStateName name) {
         if (name == null) return "unknown";
         switch (name) {

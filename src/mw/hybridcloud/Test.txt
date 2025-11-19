@@ -1,4 +1,8 @@
 --> Test von start-vm mit AWS: 
-    start-vm vmName=test-aws imageId=ami-0b44ee2dcf07ee291 keyName=gruppe08 networkId=subnet-bbf5d4f2
+    start-vm vmName=vm-aws imageId=ami-0b44ee2dcf07ee291 keyName=gruppe08 networkId=subnet-bbf5d4f2
 --> Test von start-vm mit OSC: 
-    start-vm vmName=test-osc imageName=debian-example flavorName=i4.tiny networkName=internal
+    start-vm vmName=vm-osc imageId=6ee14d97-0b73-4c53-853d-e82787472761 flavorName=i4.tiny networkName=internal
+
+
+--> Test des Startvorgangs vom TweetDienst
+    start-vm vmName=tweet-aws imageId=ami-0b44ee2dcf07ee291 keyName=gruppe08 networkId=subnet-bbf5d4f2 flavorName=t2.nano userData=group=gruppe8-bucket;jar=MWTweetService.jar;class=mw.tweet.MWTweetService;parameters=http://0.0.0.0:8080/tweetservice
