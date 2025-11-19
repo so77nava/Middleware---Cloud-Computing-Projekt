@@ -9,7 +9,7 @@ import mw.client.MWWebServiceException;
 public class MWTweetTargetSource {
 
 	private static final String GROUP = "gruppe8";
-	private static final String SERVICE = "runningVms";
+	private static final String SERVICE = "tweetservice";
 
 	private final MWRegistryClient registryClient;
 
