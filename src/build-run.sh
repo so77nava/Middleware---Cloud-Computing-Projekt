@@ -11,32 +11,15 @@ mkdir -p "$OUT_DIR"
 
 CLASSPATH=""
 if [ -d "$LIB_DIR" ]; then
-  for jar in "$LIB_DIR"/*.jar; do
-    [ -e "$jar" ] || continue
-    if [ -z "$CLASSPATH" ]; then
-      CLASSPATH="$jar"
-    else
-      CLASSPATH="$CLASSPATH:$jar"
-    fi
-  done
-  # Include AWS SDK JARs
-  for jar in "$LIB_DIR"/aws-java-sdk-2.28.21/*.jar; do
-    [ -e "$jar" ] || continue
-    if [ -z "$CLASSPATH" ]; then
-      CLASSPATH="$jar"
-    else
-      CLASSPATH="$CLASSPATH:$jar"
-    fi
-  done
-  # Include OpenStack4j JARs
-  for jar in "$LIB_DIR"/openstack4j-3.12/*.jar; do
-    [ -e "$jar" ] || continue
-    if [ -z "$CLASSPATH" ]; then
-      CLASSPATH="$jar"
-    else
-      CLASSPATH="$CLASSPATH:$jar"
-    fi
-  done
+  CLASSPATH="$LIB_DIR/*"
+
+  if [ -d "$LIB_DIR/aws-java-sdk-2.28.21" ]; then
+    CLASSPATH="$CLASSPATH:$LIB_DIR/aws-java-sdk-2.28.21/*"
+  fi
+
+  if [ -d "$LIB_DIR/openstack4j-3.12" ]; then
+    CLASSPATH="$CLASSPATH:$LIB_DIR/openstack4j-3.12/*"
+  fi
 fi
 
 SRC_COUNT=$(find "$SRC_ROOT" -name '*.java' | wc -l)
