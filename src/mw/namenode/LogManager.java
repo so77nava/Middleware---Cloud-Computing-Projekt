@@ -1,0 +1,160 @@
+package mw.namenode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import mw.namenode.dto.CommitMetadataRequestDTO;
+import mw.namenode.log.LogData;
+import mw.namenode.log.LogEntry;
+import java.io.*;
+import java.util.*;
+
+//TODO Handle dateCreated and lastModified attributes
+public class LogManager {
+
+    private final String logFilePath;
+    private final ObjectMapper mapper;
+    FileOutputStream fileOutputStream;
+    DataOutputStream dataOutputStream;
+    FileInputStream fileInputStream;
+    DataInputStream dataInputStream;
+
+    public LogManager(String logFilePath) {
+        this.logFilePath = logFilePath;
+        this.mapper = new ObjectMapper();
+        mapper.findAndRegisterModules();
+        ensureLogFileExists();
+    }
+
+    private void ensureLogFileExists() {
+        try {
+            File logFile = new File(logFilePath);
+            fileOutputStream = new FileOutputStream(logFile, true);
+            dataOutputStream = new DataOutputStream(new BufferedOutputStream(fileOutputStream));
+            fileInputStream = new FileInputStream(logFile);
+            dataInputStream = new DataInputStream(new BufferedInputStream(fileInputStream));
+        } catch (IOException e) {
+            System.err.println("Failed to create WAL file: " + e.getMessage());
+            throw new RuntimeException("Unable to initialize WAL", e);
+        }
+    }
+
+
+    /**
+     * Log an ACQUIRE_LEASE operation.
+     */
+    public boolean logAcquireLease(String filename, UUID leaseId) {
+        LogEntry logEntry = new LogEntry((byte) 0, new LogData(filename, leaseId, null, 0));
+        return writeLogEntry(logEntry);
+    }
+
+    /**
+     * Log a RELEASE_LEASE operation.
+     */
+    public boolean logReleaseLease(String filename, UUID leaseId) {
+        LogEntry logEntry = new LogEntry((byte) 1, new LogData(filename, leaseId, null, 0));
+        return writeLogEntry(logEntry);
+    }
+
+    public boolean logAllocateBlock(String filename, long replicationFactor) {
+        LogEntry logEntry = new LogEntry((byte) 2, new LogData(filename, null, null, replicationFactor));
+        return writeLogEntry(logEntry);
+    }
+
+    /**
+     * Log a COMMIT_METADATA operation.
+     */
+    public boolean logCommitMetadata(String filename,CommitMetadataRequestDTO commitData) {
+        LogEntry logEntry = new LogEntry((byte) 3, new LogData(filename, null, commitData, 0));
+        return writeLogEntry(logEntry);
+    }
+
+    /**
+     * Log a DELETE_FILE operation.
+     */
+    public boolean logDeleteFile(String filename) {
+        LogEntry logEntry = new LogEntry((byte) 4, new LogData(filename, null, null, 0));
+        return writeLogEntry(logEntry);
+    }
+
+    /**
+     * Write a log entry to the WAL file.
+     */
+    private boolean writeLogEntry(LogEntry entry) {
+        try {
+            ByteArrayOutputStream byteStream = new ByteArrayOutputStream();
+            mapper.writeValue(byteStream, entry);
+            byte[] payload = mapper.writeValueAsString(entry).getBytes();
+            dataOutputStream.writeInt(payload.length + 1);
+            dataOutputStream.writeByte(entry.operation());
+            dataOutputStream.write(payload);
+            dataOutputStream.flush();
+            fileOutputStream.getChannel().force(true);
+
+        } catch (Exception e) {
+            System.out.println("Error writing log entry: " + e.getMessage());
+            e.printStackTrace();
+            return false;
+        }
+        return true;
+    }
+
+    private LogEntry readLogEntry() {
+        try {
+            int length = dataInputStream.readInt();
+            byte[] payload = new byte[length];
+            dataInputStream.readFully(payload);
+            return mapper.readValue(payload, LogEntry.class);
+        }catch(Exception e) {
+            System.out.println("Error reading log entry" + e.getMessage());
+            return null;
+        }
+    }
+
+    public List<LogEntry> readLog() {
+        List<LogEntry> logEntries = new ArrayList<>();
+
+        try {
+            if (dataInputStream != null) {
+                dataInputStream.close();
+            }
+            if (fileInputStream != null) {
+                fileInputStream.close();
+            }
+
+            File logFile = new File(logFilePath);
+            if (!logFile.exists() || logFile.length() == 0) {
+                return logEntries;
+            }
+
+            fileInputStream = new FileInputStream(logFile);
+            dataInputStream = new DataInputStream(new BufferedInputStream(fileInputStream));
+
+            while (dataInputStream.available() > 0) {
+                LogEntry entry = readLogEntry();
+                if (entry != null) {
+                    logEntries.add(entry);
+                } else {
+                    break;
+                }
+            }
+        } catch (EOFException e) {
+            // Expected when reaching end of file
+        } catch (IOException e) {
+            System.err.println("Error reading WAL file: " + e.getMessage());
+        }
+
+        return logEntries;
+    }
+
+    public static void main(String args[]){
+        LogManager manager = new LogManager("mw/namenode/log/namenode.log");
+        manager.logAcquireLease("test",UUID.randomUUID());
+
+    }
+}
+
+
+
+
+
+
+
