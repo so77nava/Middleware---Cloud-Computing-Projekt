@@ -125,7 +125,7 @@ public class MWWebServiceClient extends MWShell {
 		case "p":
 			if(args.length < 3) throw new IllegalArgumentException("Usage: path <startID> <endID>");
 			MWPath path = getPath(args[1], args[2], true);
-			System.out.println("got path");
+			System.out.println(String.format("Created path using %d ids and %d calls.", path.numberOfIDs, path.numberOfCalls));
 			for(String id : path.path) System.out.println(id + " (" + getName(id) + ")");
 			break;
 		case "exit":
