@@ -6,11 +6,12 @@ import java.util.*;
 
 public class MWFileMetaData {
 
-    private String filename;
-    private Instant dateCreated;
+    private final String filename;
+    private final Instant dateCreated;
     private Instant lastModified;
     private long fileSize; // in bytes
-    private Hashtable<UUID,List<String>> blockLocations;
+    private final Hashtable<UUID,List<String>> blockLocations;
+    private List<UUID> orderedBlockIds; //TODO quick dirty fix to ensure block in append order
     private UUID currentLeaseId;
     private Instant lastAskedLeaseTime;
 
@@ -22,6 +23,7 @@ public class MWFileMetaData {
         this.blockLocations = new Hashtable<>();
         currentLeaseId = null;
         lastAskedLeaseTime = null;
+        orderedBlockIds = new ArrayList<>();
     }
 
 
@@ -68,7 +70,7 @@ public class MWFileMetaData {
     }
 
     public List<UUID> getBlockIds() {
-        return new ArrayList<>(blockLocations.keySet());
+        return new ArrayList<>(orderedBlockIds);
     }
 
     public List<String> getBlockLocations(UUID blockId) {
@@ -81,6 +83,7 @@ public class MWFileMetaData {
     }
 
     public void appendBlockId(UUID blockId, List<String> blockLocations) {
+        orderedBlockIds.add(blockId);
         this.blockLocations.put(blockId, blockLocations);
         updateLastModified();
     }

@@ -117,7 +117,7 @@ public class NameNodeOperations {
         }
 
         UUID blockId = UUID.randomUUID();
-        replicationFactor = Math.min(dataNodeAddresses.size(), replicationFactor);
+        replicationFactor = Math.min(dataNodeAddresses.size(), Math.max(0,replicationFactor));
         List<String> shuffledAddresses = new ArrayList<>(dataNodeAddresses);
         Collections.shuffle(shuffledAddresses);
         List<String> nodeAddresses = shuffledAddresses.subList(0, replicationFactor);
@@ -140,10 +140,13 @@ public class NameNodeOperations {
         }
 
         fileMetaData.setFileSize(commitData.size());
-        for (BlockLocationDTO blockLocation : commitData.blocks()) {
-            fileMetaData.appendBlockId(blockLocation.blockId(), blockLocation.locations());
+        if(commitData.blocks() != null) {
+            for (BlockLocationDTO blockLocation : commitData.blocks()) {
+                if(!fileMetaData.getBlockIds().contains(blockLocation.blockId())){
+                    fileMetaData.appendBlockId(blockLocation.blockId(), blockLocation.locations());
+                }
+            }
         }
-
         return Response.ok().build();
     }
 
@@ -154,7 +157,6 @@ public class NameNodeOperations {
         if (fileMetaData == null) {
             return Response.status(Response.Status.NOT_FOUND).build();
         }
-
 
         if (fileMetaData.getCurrentLeaseId() != null &&
             fileMetaData.getLastAskedLeaseTime() != null &&
