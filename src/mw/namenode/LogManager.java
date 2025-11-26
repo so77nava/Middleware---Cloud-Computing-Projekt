@@ -4,13 +4,20 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import mw.namenode.dto.CommitMetadataRequestDTO;
 import mw.namenode.log.LogData;
 import mw.namenode.log.LogEntry;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.*;
 
 //TODO Handle dateCreated and lastModified attributes
 public class LogManager {
 
-    private final String logFilePath;
+    private static final Logger log = LoggerFactory.getLogger(LogManager.class);
+    private final Path logFilePath;
     private final ObjectMapper mapper;
     FileOutputStream fileOutputStream;
     DataOutputStream dataOutputStream;
@@ -18,7 +25,11 @@ public class LogManager {
     DataInputStream dataInputStream;
 
     public LogManager(String logFilePath) {
-        this.logFilePath = logFilePath;
+        Path BaseDir = Paths.get(System.getProperty("user.dir"));
+        if(!BaseDir.endsWith("src")){
+            BaseDir = BaseDir.resolve("src");
+        }
+        this.logFilePath = BaseDir.resolve(logFilePath);
         this.mapper = new ObjectMapper();
         mapper.findAndRegisterModules();
         ensureLogFileExists();
@@ -26,10 +37,9 @@ public class LogManager {
 
     private void ensureLogFileExists() {
         try {
-            File logFile = new File(logFilePath);
-            fileOutputStream = new FileOutputStream(logFile, true);
+            fileOutputStream = new FileOutputStream(logFilePath.toFile(), true);
             dataOutputStream = new DataOutputStream(new BufferedOutputStream(fileOutputStream));
-            fileInputStream = new FileInputStream(logFile);
+            fileInputStream = new FileInputStream(logFilePath.toFile());
             dataInputStream = new DataInputStream(new BufferedInputStream(fileInputStream));
         } catch (IOException e) {
             System.err.println("Failed to create WAL file: " + e.getMessage());
@@ -75,16 +85,11 @@ public class LogManager {
         return writeLogEntry(logEntry);
     }
 
-    /**
-     * Write a log entry to the WAL file.
-     */
+
     private boolean writeLogEntry(LogEntry entry) {
         try {
-            ByteArrayOutputStream byteStream = new ByteArrayOutputStream();
-            mapper.writeValue(byteStream, entry);
-            byte[] payload = mapper.writeValueAsString(entry).getBytes();
-            dataOutputStream.writeInt(payload.length + 1);
-            dataOutputStream.writeByte(entry.operation());
+            byte[] payload = mapper.writeValueAsString(entry).getBytes(StandardCharsets.UTF_8);
+            dataOutputStream.writeInt(payload.length );
             dataOutputStream.write(payload);
             dataOutputStream.flush();
             fileOutputStream.getChannel().force(true);
@@ -120,12 +125,11 @@ public class LogManager {
                 fileInputStream.close();
             }
 
-            File logFile = new File(logFilePath);
-            if (!logFile.exists() || logFile.length() == 0) {
+            if (!logFilePath.toFile().exists() || logFilePath.toFile().length() == 0) {
                 return logEntries;
             }
 
-            fileInputStream = new FileInputStream(logFile);
+            fileInputStream = new FileInputStream(logFilePath.toFile());
             dataInputStream = new DataInputStream(new BufferedInputStream(fileInputStream));
 
             while (dataInputStream.available() > 0) {
@@ -136,12 +140,9 @@ public class LogManager {
                     break;
                 }
             }
-        } catch (EOFException e) {
-            // Expected when reaching end of file
         } catch (IOException e) {
             System.err.println("Error reading WAL file: " + e.getMessage());
         }
-
         return logEntries;
     }
 

@@ -107,10 +107,10 @@ public class MWNameNode {
                                  @QueryParam("leaseId") UUID leaseId) {
 
         Response result = operations.acquireLease(filename, leaseId, fileIndex, leaseExpiration);
-        if(result.getStatus() == 200){
-            logManager.logAcquireLease(filename, leaseId);
-
-        }
+//        if(result.getStatus() == 200){
+//            logManager.logAcquireLease(filename, leaseId);
+//
+//        }
         return result;
     }
 
@@ -124,9 +124,9 @@ public class MWNameNode {
     public synchronized Response releaseLease(@PathParam("filename") String filename,
                                  @QueryParam("leaseId") UUID leaseId) {
         Response result = operations.releaseLease(filename, leaseId, fileIndex, leaseExpiration);
-        if (result.getStatus() == 200) {
-            logManager.logReleaseLease(filename, leaseId);
-        }
+//        if (result.getStatus() == 200) {
+//            logManager.logReleaseLease(filename, leaseId);
+//        }
         return result;
     }
 
@@ -142,9 +142,9 @@ public class MWNameNode {
     public synchronized Response allocateBlock(@PathParam("filename") String filename,
                                   @QueryParam("replicationFactor") @DefaultValue("1") int replicationFactor) {
         Response result = operations.allocateBlock(filename, replicationFactor, fileIndex, dataNodeAdresses);
-        if (result.getStatus() == 200) {
-            logManager.logAllocateBlock(filename, replicationFactor);
-        }
+//        if (result.getStatus() == 200) {
+//            logManager.logAllocateBlock(filename, replicationFactor);
+//        }
         return result;
     }
 
@@ -159,9 +159,9 @@ public class MWNameNode {
     public synchronized Response commitMetadata(@PathParam("filename") String filename,
                                    CommitMetadataRequestDTO commitData) {
         Response result = operations.commitMetadata(filename, commitData, fileIndex, leaseExpiration);
-        if (result.getStatus() == 200) {
-            logManager.logCommitMetadata(filename, commitData);
-        }
+//        if (result.getStatus() == 200) {
+//            logManager.logCommitMetadata(filename, commitData);
+//        }
         return result;
     }
 
@@ -175,9 +175,9 @@ public class MWNameNode {
     @Path("{filename}")
     public synchronized Response deleteFile(@PathParam("filename") String filename) {
         Response result = operations.deleteFile(filename, fileIndex, leaseExpiration);
-        if (result.getStatus() == 204) {
-            logManager.logDeleteFile(filename);
-        }
+//        if (result.getStatus() == 204) {
+//            logManager.logDeleteFile(filename);
+//        }
         return result;
     }
 
