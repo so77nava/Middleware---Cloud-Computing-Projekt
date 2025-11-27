@@ -168,7 +168,7 @@ public class MWNameNode {
     @DELETE
     @Path("{filename}")
     public synchronized Response deleteFile(@PathParam("filename") String filename) {
-        return operations.deleteFile(filename, fileIndex, leaseExpiration, Instant.now(),true);
+        return operations.deleteFile(filename, fileIndex, leaseExpiration, Instant.now(),false);
     }
 
     /**
