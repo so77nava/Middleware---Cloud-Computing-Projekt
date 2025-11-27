@@ -58,5 +58,9 @@ THREAD_PER_TARGETS="4"
 if [ "$CLASS_NAME" = "mw.hybridcloud.MWTweetProvider" ]; then
   java -cp "$OUT_DIR:$CLASSPATH" "$CLASS_NAME" "$TWEET_FILE" "$THREAD_PER_TARGETS"
 else
-  java -cp "$OUT_DIR:$CLASSPATH" "$CLASS_NAME" "$2"
+  if [ -n "${2:-}" ]; then	 
+    java -cp "$OUT_DIR:$CLASSPATH" "$CLASS_NAME" "$2"
+  else
+    java -cp "$OUT_DIR:$CLASSPATH" "$CLASS_NAME"
+  fi
 fi
