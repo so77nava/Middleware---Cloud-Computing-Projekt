@@ -44,6 +44,7 @@ if [ "$CLASS_NAME" = "mw.client.MWRegistryClient" ]; then
   export $(cat "$ROOT_DIR/registry.env" | xargs)
 fi
 
+
 if [ "$CLASS_NAME" = "mw.hybridcloud.MWCloudController" ]; then
   # shellcheck disable=SC2046
   export $(cat "$ROOT_DIR/registry.env" | xargs)
@@ -57,5 +58,5 @@ THREAD_PER_TARGETS="4"
 if [ "$CLASS_NAME" = "mw.hybridcloud.MWTweetProvider" ]; then
   java -cp "$OUT_DIR:$CLASSPATH" "$CLASS_NAME" "$TWEET_FILE" "$THREAD_PER_TARGETS"
 else
-  java -cp "$OUT_DIR:$CLASSPATH" "$CLASS_NAME"
+  java -cp "$OUT_DIR:$CLASSPATH" "$CLASS_NAME" "$2"
 fi

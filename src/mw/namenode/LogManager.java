@@ -4,19 +4,18 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import mw.namenode.dto.CommitMetadataRequestDTO;
 import mw.namenode.log.LogData;
 import mw.namenode.log.LogEntry;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.Instant;
 import java.util.*;
 
 //TODO Handle dateCreated and lastModified attributes
 public class LogManager {
 
-    private static final Logger log = LoggerFactory.getLogger(LogManager.class);
+
     private final Path logFilePath;
     private final ObjectMapper mapper;
     FileOutputStream fileOutputStream;
@@ -51,37 +50,42 @@ public class LogManager {
     /**
      * Log an ACQUIRE_LEASE operation.
      */
-    public boolean logAcquireLease(String filename, UUID leaseId) {
-        LogEntry logEntry = new LogEntry((byte) 0, new LogData(filename, leaseId, null, 0));
+    public boolean logAcquireLease(String filename, UUID leaseId, Instant now , UUID createdLeaseId) {
+        LogEntry logEntry = new LogEntry((byte) 0, new LogData(filename, leaseId, null, 0,
+                createdLeaseId, now.toEpochMilli(), null));
         return writeLogEntry(logEntry);
     }
 
     /**
      * Log a RELEASE_LEASE operation.
      */
-    public boolean logReleaseLease(String filename, UUID leaseId) {
-        LogEntry logEntry = new LogEntry((byte) 1, new LogData(filename, leaseId, null, 0));
+    public boolean logReleaseLease(String filename, UUID leaseId,Instant now) {
+        LogEntry logEntry = new LogEntry((byte) 1, new LogData(filename, leaseId, null, 0,
+                null, now.toEpochMilli(), null));
         return writeLogEntry(logEntry);
     }
 
-    public boolean logAllocateBlock(String filename, long replicationFactor) {
-        LogEntry logEntry = new LogEntry((byte) 2, new LogData(filename, null, null, replicationFactor));
+    public boolean logAllocateBlock(String filename, long replicationFactor,List<String> dataNodeAddresses,UUID createdBlockId) {
+        LogEntry logEntry = new LogEntry((byte) 2, new LogData(filename, null, null,
+                replicationFactor,createdBlockId,null,dataNodeAddresses));
         return writeLogEntry(logEntry);
     }
 
     /**
      * Log a COMMIT_METADATA operation.
      */
-    public boolean logCommitMetadata(String filename,CommitMetadataRequestDTO commitData) {
-        LogEntry logEntry = new LogEntry((byte) 3, new LogData(filename, null, commitData, 0));
+    public boolean logCommitMetadata(String filename,CommitMetadataRequestDTO commitData,Instant now) {
+        LogEntry logEntry = new LogEntry((byte) 3, new LogData(filename, null, commitData, 0,
+                null, now.toEpochMilli(), null));
         return writeLogEntry(logEntry);
     }
 
     /**
      * Log a DELETE_FILE operation.
      */
-    public boolean logDeleteFile(String filename) {
-        LogEntry logEntry = new LogEntry((byte) 4, new LogData(filename, null, null, 0));
+    public boolean logDeleteFile(String filename,Instant now) {
+        LogEntry logEntry = new LogEntry((byte) 4, new LogData(filename, null, null, 0,
+                null, now.toEpochMilli(), null));
         return writeLogEntry(logEntry);
     }
 
@@ -146,11 +150,6 @@ public class LogManager {
         return logEntries;
     }
 
-    public static void main(String args[]){
-        LogManager manager = new LogManager("mw/namenode/log/namenode.log");
-        manager.logAcquireLease("test",UUID.randomUUID());
-
-    }
 }
 
 

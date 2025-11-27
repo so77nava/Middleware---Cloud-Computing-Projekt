@@ -10,6 +10,7 @@ import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import javax.ws.rs.ProcessingException;
 import javax.ws.rs.client.Client;
 import javax.ws.rs.client.ClientBuilder;
 import javax.ws.rs.client.WebTarget;
@@ -20,7 +21,9 @@ public class MWDFSClient {
     private final WebTarget namenode;
 
     public MWDFSClient(String namenode_str) {
-        Client client = ClientBuilder.newClient();
+        Client client = ClientBuilder.newBuilder().
+                connectTimeout(5,TimeUnit.SECONDS)
+                .readTimeout(10,TimeUnit.SECONDS).build();
         namenode = client.target("http://" + namenode_str + ":60998/namenode");
     }
 
@@ -37,7 +40,9 @@ public class MWDFSClient {
         }
 
         try {
-            Client client = ClientBuilder.newClient();
+            Client client = ClientBuilder.newBuilder().
+                    connectTimeout(5,TimeUnit.SECONDS)
+                    .readTimeout(10,TimeUnit.SECONDS).build();
             WebTarget datanode = client.target("http://" + datanodeLocation + ":38667/datablock/" + blockId);
 
             Response response = datanode.request()
@@ -61,7 +66,9 @@ public class MWDFSClient {
 
     private byte[] downloadBlock(String datanodeLocation, String blockId) throws MWWebServiceException {
         try {
-            Client client = ClientBuilder.newClient();
+            Client client = ClientBuilder.newBuilder().
+                    connectTimeout(5,TimeUnit.SECONDS)
+                    .readTimeout(10,TimeUnit.SECONDS).build();
             WebTarget datanode = client.target("http://" + datanodeLocation + ":38667/datablock/"+ blockId);
 
             Response response = datanode.request()
@@ -87,7 +94,8 @@ public class MWDFSClient {
             client.close();
 
             return data;
-        } catch (Exception e) {
+        }
+        catch (Exception e) {
             if (e instanceof MWWebServiceException) {
                 throw (MWWebServiceException) e;
             }
@@ -311,8 +319,20 @@ public class MWDFSClient {
             if (sizeToFill > 0) {
                 byte[] buffer = new byte[sizeToFill];
                 int totalread = fis.read(buffer, 0, sizeToFill);
+                int succeeded = 0;
                 for (String location : lastBlockLocations) {
-                    uploadBlock(location, lastBlockId.toString(), buffer);
+                    try{
+                        uploadBlock(location, lastBlockId.toString(), buffer);
+                        succeeded++;
+                    }catch(MWWebServiceException e){
+                        System.err.println("Couldn't upload block :" + lastBlockId + " to datanode :" + location);
+                    }
+                }
+                if(succeeded > 0){
+                    System.err.println("uploaded " + sizeToFill + " bytes");
+                }else{
+                    System.err.println("Couldn't upload entire file to dfs");
+                    return;
                 }
                 currentFileSize += totalread;
                 try{
@@ -340,8 +360,20 @@ public class MWDFSClient {
                     return;
                 }
                 // Upload block to all allocated datanodes
+                int succeeded = 0;
                 for (String location : allocation.locations()) {
-                    uploadBlock(location, allocation.blockId().toString(), buffer);
+                    try{
+                        uploadBlock(location, allocation.blockId().toString(), buffer);
+                        succeeded++;
+                    }catch(MWWebServiceException e){
+                        System.err.println("Couldn't upload block :" + lastBlockId + " to datanode :" + location);
+                    }
+                }
+                if(succeeded > 0){
+                    System.err.println("uploaded " + BLOCK_SIZE + " bytes");
+                }else{
+                    System.err.println("Couldn't upload entire file to dfs");
+                    return;
                 }
                 currentFileSize += totalread;
 
@@ -364,8 +396,20 @@ public class MWDFSClient {
                     System.err.println("Couldn't allocate block " + e.getMessage());
                     return;
                 }
+                int  succeeded = 0;
                 for (String location : allocation.locations()) {
-                    uploadBlock(location, allocation.blockId().toString(), buffer);
+                    try{
+                        uploadBlock(location, allocation.blockId().toString(), buffer);
+                        succeeded++;
+                    }catch(MWWebServiceException e){
+                        System.err.println("Couldn't upload block :" + lastBlockId + " to datanode :" + location);
+                    }
+                }
+                if(succeeded > 0){
+                    System.err.println("uploaded " + remainderBlockSize + " bytes");
+                }else{
+                    System.err.println("Couldn't upload entire file to dfs");
+                    return;
                 }
                 currentFileSize += totalRead;
                 try {

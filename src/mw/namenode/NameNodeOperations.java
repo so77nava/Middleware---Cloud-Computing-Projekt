@@ -1,6 +1,7 @@
 package mw.namenode;
 
 import mw.namenode.dto.*;
+import mw.namenode.log.LogEntry;
 
 import javax.ws.rs.core.Response;
 import java.time.Instant;
@@ -9,7 +10,10 @@ import java.util.*;
 
 public class NameNodeOperations {
 
-
+    private LogManager logManager;
+    public NameNodeOperations(LogManager logManager) {
+        this.logManager = logManager;
+    }
     public Response listAllFiles(Hashtable<String, MWFileMetaData> fileIndex) {
         List<FileSummaryDTO> files = new ArrayList<>();
         for (Map.Entry<String, MWFileMetaData> fileMetaData : fileIndex.entrySet()) {
@@ -45,97 +49,102 @@ public class NameNodeOperations {
 
     public Response acquireLease(String filename, UUID leaseId,
                                 Hashtable<String, MWFileMetaData> fileIndex,
-                                long leaseExpiration) {
+                                long leaseExpiration,Instant now , UUID created,boolean isReplay) {
         if (leaseId != null) {
-            return renewLease(filename, leaseId, fileIndex, leaseExpiration);
+            return renewLease(filename, leaseId, fileIndex, leaseExpiration,now,isReplay);
         }
 
-        UUID newLeaseId;
+
         if (!fileIndex.containsKey(filename)) {
             MWFileMetaData fileMetaData = new MWFileMetaData(filename);
-            newLeaseId = UUID.randomUUID();
-            fileMetaData.setCurrentLeaseId(newLeaseId);
-            fileMetaData.setLastAskedLeaseTime(Instant.now());
+            fileMetaData.setCurrentLeaseId(created);
+            fileMetaData.setLastAskedLeaseTime(now);
             fileIndex.put(filename, fileMetaData);
-            return Response.ok(new LeaseDTO(newLeaseId, Instant.now().plusSeconds(leaseExpiration))).build();
+            if(!isReplay) {
+                logManager.logAcquireLease(filename, leaseId,now,created);
+            }
+            return Response.ok(new LeaseDTO(created, now.plusSeconds(leaseExpiration))).build();
 
         }
         MWFileMetaData fileMetaData = fileIndex.get(filename);
         if (fileMetaData.getLastAskedLeaseTime() != null &&
-                Instant.now().isBefore(fileMetaData.getLastAskedLeaseTime().plusSeconds(leaseExpiration))) {
+                now.isBefore(fileMetaData.getLastAskedLeaseTime().plusSeconds(leaseExpiration))) {
             return Response.status(Response.Status.CONFLICT).build();
         }
-        newLeaseId = UUID.randomUUID();
-        fileMetaData.setCurrentLeaseId(newLeaseId);
-        fileMetaData.setLastAskedLeaseTime(Instant.now());
 
-        return Response.ok(new LeaseDTO(newLeaseId, Instant.now().plusSeconds(leaseExpiration))).build();
+        fileMetaData.setCurrentLeaseId(created);
+        fileMetaData.setLastAskedLeaseTime(now);
+        if(!isReplay) {
+            logManager.logAcquireLease(filename, leaseId,now,created);
+        }
+        return Response.ok(new LeaseDTO(created, now.plusSeconds(leaseExpiration))).build();
     }
 
     public Response renewLease(String filename, UUID leaseId,
                               Hashtable<String, MWFileMetaData> fileIndex,
-                              long leaseExpiration) {
+                              long leaseExpiration, Instant now,boolean isReplay) {
         MWFileMetaData fileMetaData = fileIndex.get(filename);
         if (fileMetaData == null) {
             return Response.status(Response.Status.NOT_FOUND).build();
         }
 
         if (!Objects.equals(fileMetaData.getCurrentLeaseId(), leaseId) ||
-            Instant.now().isAfter(fileMetaData.getLastAskedLeaseTime().plusSeconds(leaseExpiration))) {
+            now.isAfter(fileMetaData.getLastAskedLeaseTime().plusSeconds(leaseExpiration))) {
             return Response.status(Response.Status.CONFLICT).build();
         }
 
-        Instant now = Instant.now();
         fileMetaData.setLastAskedLeaseTime(now);
+        if(!isReplay) {
+            logManager.logAcquireLease(filename, leaseId,now,null);
+        }
         return Response.ok(new LeaseDTO(leaseId, now.plusSeconds(leaseExpiration))).build();
     }
 
     public Response releaseLease(String filename, UUID leaseId,
                                 Hashtable<String, MWFileMetaData> fileIndex,
-                                long leaseExpiration) {
+                                long leaseExpiration,Instant now,boolean isReplay) {
         MWFileMetaData fileMetaData = fileIndex.get(filename);
         if (fileMetaData == null) {
             return Response.status(Response.Status.NOT_FOUND).build();
         }
 
         if (!Objects.equals(fileMetaData.getCurrentLeaseId(), leaseId) ||
-            Instant.now().isAfter(fileMetaData.getLastAskedLeaseTime().plusSeconds(leaseExpiration))) {
+            now.isAfter(fileMetaData.getLastAskedLeaseTime().plusSeconds(leaseExpiration))) {
             return Response.status(Response.Status.CONFLICT).build();
         }
 
         fileMetaData.setLastAskedLeaseTime(null);
         fileMetaData.setCurrentLeaseId(null);
+        if(!isReplay) {
+            logManager.logReleaseLease(filename, leaseId,now);
+        }
         return Response.ok().build();
     }
 
     public Response allocateBlock(String filename, int replicationFactor,
                                  Hashtable<String, MWFileMetaData> fileIndex,
-                                 List<String> dataNodeAddresses) {
+                                 List<String> dataNodeAddresses,UUID createdBlockId,boolean isReplay) {
         MWFileMetaData fileMetaData = fileIndex.get(filename);
         if (fileMetaData == null) {
             return Response.status(Response.Status.NOT_FOUND).build();
         }
-
-        UUID blockId = UUID.randomUUID();
-        replicationFactor = Math.min(dataNodeAddresses.size(), Math.max(0,replicationFactor));
-        List<String> shuffledAddresses = new ArrayList<>(dataNodeAddresses);
-        Collections.shuffle(shuffledAddresses);
-        List<String> nodeAddresses = shuffledAddresses.subList(0, replicationFactor);
-
-        return Response.ok(new BlockAllocationDTO(blockId, nodeAddresses)).build();
+        if(!isReplay) {
+            logManager.logAllocateBlock(filename, replicationFactor,dataNodeAddresses,createdBlockId);
+        }
+        return Response.ok(new BlockAllocationDTO(createdBlockId, dataNodeAddresses)).build();
     }
 
 
     public Response commitMetadata(String filename, CommitMetadataRequestDTO commitData,
                                   Hashtable<String, MWFileMetaData> fileIndex,
-                                  long leaseExpiration) {
+                                  long leaseExpiration,Instant now,boolean isReplay) {
         MWFileMetaData fileMetaData = fileIndex.get(filename);
         if (fileMetaData == null) {
             return Response.status(Response.Status.NOT_FOUND).build();
         }
 
         if (!Objects.equals(fileMetaData.getCurrentLeaseId(), commitData.leaseId()) ||
-            Instant.now().isAfter(fileMetaData.getLastAskedLeaseTime().plusSeconds(leaseExpiration))) {
+            now.isAfter(fileMetaData.getLastAskedLeaseTime().plusSeconds(leaseExpiration))) {
             return Response.status(Response.Status.CONFLICT).build();
         }
 
@@ -147,12 +156,15 @@ public class NameNodeOperations {
                 }
             }
         }
+        if(!isReplay) {
+            logManager.logCommitMetadata(filename, commitData,now);
+        }
         return Response.ok().build();
     }
 
     public Response deleteFile(String filename,
                               Hashtable<String, MWFileMetaData> fileIndex,
-                              long leaseExpiration) {
+                              long leaseExpiration,Instant now,boolean isReplay) {
         MWFileMetaData fileMetaData = fileIndex.get(filename);
         if (fileMetaData == null) {
             return Response.status(Response.Status.NOT_FOUND).build();
@@ -160,11 +172,14 @@ public class NameNodeOperations {
 
         if (fileMetaData.getCurrentLeaseId() != null &&
             fileMetaData.getLastAskedLeaseTime() != null &&
-            Instant.now().isBefore(fileMetaData.getLastAskedLeaseTime().plusSeconds(leaseExpiration))) {
+            now.isBefore(fileMetaData.getLastAskedLeaseTime().plusSeconds(leaseExpiration))) {
             return Response.status(Response.Status.CONFLICT).build();
         }
 
         fileIndex.remove(filename);
+        if(!isReplay) {
+            logManager.logDeleteFile(filename,now);
+        }
         return Response.status(Response.Status.NO_CONTENT).build();
     }
 }

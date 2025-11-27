@@ -11,7 +11,7 @@ public class MWFileMetaData {
     private Instant lastModified;
     private long fileSize; // in bytes
     private final Hashtable<UUID,List<String>> blockLocations;
-    private List<UUID> orderedBlockIds; //TODO quick dirty fix to ensure block in append order
+    private final List<UUID> orderedBlockIds; //TODO quick dirty fix to ensure block in append order
     private UUID currentLeaseId;
     private Instant lastAskedLeaseTime;
 
@@ -27,16 +27,6 @@ public class MWFileMetaData {
     }
 
 
-    public MWFileMetaData(String filename, Instant dateCreated, Instant lastModified,
-                          long fileSize, Hashtable<UUID,List<String>> blockLocattions) {
-        this.filename = filename;
-        this.dateCreated = dateCreated;
-        this.lastModified = lastModified;
-        this.fileSize = fileSize;
-        this.blockLocations = blockLocattions;
-        currentLeaseId = null;
-        lastAskedLeaseTime = null;
-    }
 
     public UUID getCurrentLeaseId() {
         return currentLeaseId;

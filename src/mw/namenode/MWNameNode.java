@@ -13,6 +13,7 @@ import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
 import javax.ws.rs.core.UriBuilder;
 import java.net.URI;
+import java.time.Instant;
 import java.util.*;
 
 @Singleton
@@ -23,8 +24,8 @@ public class MWNameNode {
     private final List<String> dataNodeAdresses;
     private static final Hashtable<String,MWFileMetaData> fileIndex = new Hashtable<>();
     private final long leaseExpiration = 60; // in seconds
-    private final NameNodeOperations operations = new NameNodeOperations();
     private final LogManager logManager = new LogManager("mw/namenode/log/namenode.log");
+    private final NameNodeOperations operations = new NameNodeOperations(logManager);
 
     private List<String> getDataNodeAdresses() {
         try {
@@ -54,19 +55,19 @@ public class MWNameNode {
             LogData data = logEntry.logData();
             switch (logEntry.operation() ){
                 case 0:
-                    operations.acquireLease(data.fileName(),data.leaseId(),fileIndex,leaseExpiration);
+                    operations.acquireLease(data.fileName(),data.leaseId(),fileIndex,leaseExpiration,Instant.ofEpochMilli(data.epochMillis()),data.createdId(),true);
                     break;
                 case 1:
-                    operations.releaseLease(data.fileName(),data.leaseId(),fileIndex,leaseExpiration);
+                    operations.releaseLease(data.fileName(),data.leaseId(),fileIndex,leaseExpiration,Instant.ofEpochMilli(data.epochMillis()),true);
                     break;
                 case 2:
-                    operations.allocateBlock(data.fileName(), (int) data.ReplicationFactor(),fileIndex,dataNodeAdresses);
+                    operations.allocateBlock(data.fileName(), (int) data.ReplicationFactor(),fileIndex,data.dataNodeAddresses(),data.createdId(),true);
                     break;
                 case 3:
-                    operations.commitMetadata(data.fileName(),data.commitData(),fileIndex,leaseExpiration);
+                    operations.commitMetadata(data.fileName(),data.commitData(),fileIndex,leaseExpiration,Instant.ofEpochMilli(data.epochMillis()),true);
                     break;
                 default:
-                    operations.deleteFile(data.fileName(),fileIndex,leaseExpiration);
+                    operations.deleteFile(data.fileName(),fileIndex,leaseExpiration,Instant.ofEpochMilli(data.epochMillis()),true);
                     break;
 
             }
@@ -106,12 +107,9 @@ public class MWNameNode {
     public synchronized Response acquireLease(@PathParam("filename") String filename ,
                                  @QueryParam("leaseId") UUID leaseId) {
 
-        Response result = operations.acquireLease(filename, leaseId, fileIndex, leaseExpiration);
-//        if(result.getStatus() == 200){
-//            logManager.logAcquireLease(filename, leaseId);
-//
-//        }
-        return result;
+        UUID newLeaseId = UUID.randomUUID();
+        Instant now = Instant.now();
+        return operations.acquireLease(filename, leaseId, fileIndex, leaseExpiration, now, newLeaseId,false);
     }
 
     /**
@@ -123,11 +121,8 @@ public class MWNameNode {
     @Path("{filename}/unlock")
     public synchronized Response releaseLease(@PathParam("filename") String filename,
                                  @QueryParam("leaseId") UUID leaseId) {
-        Response result = operations.releaseLease(filename, leaseId, fileIndex, leaseExpiration);
-//        if (result.getStatus() == 200) {
-//            logManager.logReleaseLease(filename, leaseId);
-//        }
-        return result;
+        return operations.releaseLease(filename, leaseId, fileIndex, leaseExpiration, Instant.now(),false);
+
     }
 
     /**
@@ -141,11 +136,13 @@ public class MWNameNode {
     @Produces(MediaType.APPLICATION_JSON)
     public synchronized Response allocateBlock(@PathParam("filename") String filename,
                                   @QueryParam("replicationFactor") @DefaultValue("1") int replicationFactor) {
-        Response result = operations.allocateBlock(filename, replicationFactor, fileIndex, dataNodeAdresses);
-//        if (result.getStatus() == 200) {
-//            logManager.logAllocateBlock(filename, replicationFactor);
-//        }
-        return result;
+        UUID blockId = UUID.randomUUID();
+        replicationFactor = Math.min(dataNodeAdresses.size(), Math.max(0,replicationFactor));
+        List<String> shuffledAddresses = new ArrayList<>(dataNodeAdresses);
+        Collections.shuffle(shuffledAddresses);
+        List<String> nodeAddresses =  shuffledAddresses.subList(0, replicationFactor);
+        return operations.allocateBlock(filename, replicationFactor, fileIndex, nodeAddresses,blockId,false);
+
     }
 
     /**
@@ -158,11 +155,8 @@ public class MWNameNode {
     @Consumes(MediaType.APPLICATION_JSON)
     public synchronized Response commitMetadata(@PathParam("filename") String filename,
                                    CommitMetadataRequestDTO commitData) {
-        Response result = operations.commitMetadata(filename, commitData, fileIndex, leaseExpiration);
-//        if (result.getStatus() == 200) {
-//            logManager.logCommitMetadata(filename, commitData);
-//        }
-        return result;
+        return operations.commitMetadata(filename, commitData, fileIndex, leaseExpiration,Instant.now(),false);
+
     }
 
     /**
@@ -174,11 +168,7 @@ public class MWNameNode {
     @DELETE
     @Path("{filename}")
     public synchronized Response deleteFile(@PathParam("filename") String filename) {
-        Response result = operations.deleteFile(filename, fileIndex, leaseExpiration);
-//        if (result.getStatus() == 204) {
-//            logManager.logDeleteFile(filename);
-//        }
-        return result;
+        return operations.deleteFile(filename, fileIndex, leaseExpiration, Instant.now(),true);
     }
 
     /**
