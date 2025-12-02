@@ -1,6 +1,6 @@
 PUB=/proj/i4mw/pub/aufgabe2/
-CP="$(PUB)/jaxrs-ri-2.45/*:$(PUB)/openstack4j-3.12/*:$(PUB)/aws-java-sdk-2.28.21/*:build"
-JAVA=java -cp "$(CP)"
+CP="$(PUB)/jaxrs-ri-2.45/*:$(PUB)/openstack4j-3.12/*:$(PUB)/aws-java-sdk-2.28.21/*:build:mwdatanode.jar"
+JAVA=java -cp $(CP)
 
 compile: mw/**/**
 	javac mw/**/** -d build -cp "$(CP)"
@@ -16,3 +16,10 @@ aufgabe121: compile
 
 aufgabe21: compile
 	$(JAVA) mw.hybridcloud.MWCloudController
+
+aufgabe3name: compile
+	$(JAVA) mw.namenode.MWNameNode localhost:38667
+aufgabe3client: compile
+	$(JAVA) mw.dfsclient.MWDFSClient localhost:60998
+aufgabe3data:
+	$(JAVA) mw.datanode.MWDataNode -p 38667 data1
