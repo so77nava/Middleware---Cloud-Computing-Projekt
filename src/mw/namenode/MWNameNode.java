@@ -48,11 +48,11 @@ public class MWNameNode {
 
 
 
-    /*static {
+    static {
         MWFileMetaData example = new MWFileMetaData("example.txt", 1234L);
         example.addBlock(new MWBlockLocation("block-001", "localhost", 61000));
         files.put(example.getFileName(), example);
-    }*/
+    }
 
     @GET
     @Produces(MediaType.APPLICATION_JSON)
@@ -330,7 +330,7 @@ public class MWNameNode {
                 try {
                     entryType = dis.readByte();
                 } catch (EOFException eof) {
-                    break; // Ende der Datei erreicht
+                    break; 
                 }
 
                 switch (entryType) {
@@ -345,7 +345,6 @@ public class MWNameNode {
                         break;
                     }
                     default:
-                        // Unbekannter Eintragstyp -> ggf. ignorieren oder loggen
                         System.err.println("Unbekannter Journal-Eintragstyp: " + entryType);
                         break;
                 }
@@ -440,7 +439,7 @@ public class MWNameNode {
         }
 
 
-        public void writeTo(DataOutputStream dos) throws java.io.IOException {
+        public void writeTo(DataOutputStream dos) throws IOException {
             dos.writeUTF(fileName);
             dos.writeLong(fileSize);
 
@@ -460,7 +459,7 @@ public class MWNameNode {
             dos.writeLong(leaseExpiration);
         }
 
-        public static MWFileMetaData readFrom(DataInputStream dis) throws java.io.IOException {
+        public static MWFileMetaData readFrom(DataInputStream dis) throws IOException {
             String fileName = dis.readUTF();
             long fileSize = dis.readLong();
 
