@@ -54,7 +54,7 @@ public class MWNameNode {
 	@GET
 	@Path("{filename}")
 	public Response getFileData(@PathParam("filename") String filename) {
-		var ret = metadata.map.get(filename);
+		var ret = metadata.map.get(filename).file;
 		if (ret != null) {
 			return Response.ok(ret).build();
 		} else {
@@ -73,7 +73,9 @@ public class MWNameNode {
 		if (!leased) {
 			return Response.status(412).entity("File has lease").build();
 		}
-		writeLog(String.format("D %s\n", filename));
+		if (!writeLog(String.format("D %s\n", filename))) {
+			return Response.status(500).entity("Log failed").build();
+		}
 		boolean success = metadata.map.remove(filename) != null;
 		if (success) {
 			return Response.ok(null).build();
@@ -86,13 +88,13 @@ public class MWNameNode {
 	@Path("")
 	public Response getAllFileData() {
 		HashMap<String, Long> listing = new HashMap<>();
-		for(Map.Entry<String, MWFileMetaData.MWFile> entry : metadata.map.entrySet()) {
-			listing.put(entry.getKey(), entry.getValue().filesize); // ConcurrentHashMap allows this
+		for(Map.Entry<String, MWFileMetaData.LeaseUnit> entry : metadata.map.entrySet()) {
+			listing.put(entry.getKey(), entry.getValue().file.filesize); // ConcurrentHashMap allows this
 		}
 		return Response.ok(listing).build();
 	}
 
-	MWFileMetaData.MWFile getLeaseCheck(String filename, long clientLease) {
+	MWFileMetaData.LeaseUnit getLeaseCheck(String filename, long clientLease) {
 		var v1 = metadata.map.get(filename);
 		long lease = v1.lease.get();
 		if (lease == 0) return null;
@@ -117,7 +119,7 @@ public class MWNameNode {
 			currentLease = newLease;
 		}
 		System.out.println("Locking " + filename + currentLease +  "  " + metadata.map.get(filename));
-		var file = new MWFileMetaData.MWFile();
+		var file = new MWFileMetaData.LeaseUnit();
 		var newFile = metadata.map.putIfAbsent(filename, file);
 		if (newFile != null) {
 			file = newFile;
@@ -169,7 +171,9 @@ public class MWNameNode {
 				block.servers.add(server);
 			}
 		}
-		writeLog(String.format("I %s\n", block.id)); // TODO check return
+		if (!writeLog(String.format("I %s\n", block.id))) {
+			return Response.status(500).entity("Log failed").build();
+		}
 		return Response.ok(block).build();
 	}
 
@@ -181,9 +185,10 @@ public class MWNameNode {
 		if (file == null) {
 			return Response.status(412).entity("Invalid lease").build();
 		}
-		writeLog(String.format("C %s %s %s\n", filename, newFile.blocks, newFile.filesize));
-		file.blocks = newFile.blocks;
-		file.filesize = newFile.filesize;
+		if (!writeLog(String.format("C %s %s %s\n", filename, newFile.blocks, newFile.filesize))) {
+			return Response.status(500).entity("Log failed").build();
+		}
+		file.file = newFile; // this is atomic
 		return Response.ok(null).build();
 	}
 

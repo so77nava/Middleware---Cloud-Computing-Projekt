@@ -14,30 +14,37 @@ public class MWFileMetaData {
 	public static class FileBlock {
 		public ArrayList<String> servers = new ArrayList<>();
 		public String id;
-		
+
 		@Override
 		public String toString() {
 			return id + ": " + String.join(", ", servers);
 		}
 	}
+
 	public static class MWFile {
 		public ArrayList<FileBlock> blocks = new ArrayList<>();
 		public long filesize = 0;
-		// ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
-		AtomicLong lease = new AtomicLong(0);
-		
+
 		@Override
 		public String toString() {
 			String strBlocks = "";
 			for (var b : blocks) {
 				strBlocks += "{" + b + "} ";
 			}
-			return strBlocks +" " + filesize+ " " + lease.get();
+			return strBlocks +" " + filesize;//+ " " + lease.get();
 		}
 	}
-	// String filename;
-	// ArrayList<FileBlock> datablocks;
-	public ConcurrentHashMap<String, MWFile> map = new ConcurrentHashMap<>();
+
+	static class LeaseUnit {
+		MWFile file;
+		AtomicLong lease = new AtomicLong(0);
+
+		@Override
+		public String toString() {
+			return file.toString() + " lease:" + lease;
+		}
+	}
+	public ConcurrentHashMap<String, LeaseUnit> map = new ConcurrentHashMap<>();
 	public AtomicLong idCounter = new AtomicLong(1);
 
 }
