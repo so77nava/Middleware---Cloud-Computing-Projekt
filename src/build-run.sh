@@ -39,6 +39,7 @@ fi
 echo "Build completed. Classes are in $OUT_DIR"
 
 CLASS_NAME="$1"
+shift
 if [ "$CLASS_NAME" = "mw.client.MWRegistryClient" ]; then
     # shellcheck disable=SC2046
   export $(cat "$ROOT_DIR/registry.env" | xargs)
@@ -55,7 +56,7 @@ TWEET_FILE="$SRC_ROOT/tweets/tweets.dump"
 THREAD_PER_TARGETS="4"
 
 if [ "$CLASS_NAME" = "mw.hybridcloud.MWTweetProvider" ]; then
-  java -cp "$OUT_DIR:$CLASSPATH" "$CLASS_NAME" "$TWEET_FILE" "$THREAD_PER_TARGETS"
+  java -cp "$OUT_DIR:$CLASSPATH" "$CLASS_NAME" "$TWEET_FILE" "$THREAD_PER_TARGETS" "$@"
 else
-  java -cp "$OUT_DIR:$CLASSPATH" "$CLASS_NAME"
+  java -cp "$OUT_DIR:$CLASSPATH" "$CLASS_NAME" "$@"
 fi
