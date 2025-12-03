@@ -648,7 +648,7 @@ public class MWDFSClient {
                 if (args.length < 2 || args.length > 3)
                     throw new IllegalArgumentException("Usage: upload <file> [replicas]");
 
-                int replicas = 1;
+                int replicas = 3;
                 if (args.length == 3) replicas = tryParseInt(args[2], -1);
                 if (replicas < 1 || replicas > 100) {
                     throw new IllegalArgumentException("Bad number of replicas specified.");
