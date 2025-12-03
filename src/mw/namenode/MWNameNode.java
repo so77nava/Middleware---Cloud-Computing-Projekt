@@ -137,7 +137,7 @@ public class MWNameNode {
     public synchronized Response allocateBlock(@PathParam("filename") String filename,
                                   @QueryParam("replicationFactor") @DefaultValue("1") int replicationFactor) {
         UUID blockId = UUID.randomUUID();
-        replicationFactor = Math.min(dataNodeAdresses.size(), Math.max(0,replicationFactor));
+        replicationFactor = Math.min(dataNodeAdresses.size(), Math.max(1,replicationFactor));
         List<String> shuffledAddresses = new ArrayList<>(dataNodeAdresses);
         Collections.shuffle(shuffledAddresses);
         List<String> nodeAddresses =  shuffledAddresses.subList(0, replicationFactor);

@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 public class MWDFSClientTest {
-    private static final String NAMENODE = "localhost";
+    private static final String NAMENODE = "cip5a0.cip.cs.fau.de";
     private static final Path BASE_DIR = Paths.get("testfiles");
     private static final Path CLIENT_DIR = BASE_DIR.resolve("MWDFSClient");
     private static final Path UPLOADS_DIR = CLIENT_DIR.resolve("uploads");
