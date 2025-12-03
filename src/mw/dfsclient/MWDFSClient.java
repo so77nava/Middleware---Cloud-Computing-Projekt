@@ -10,7 +10,6 @@ import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import javax.ws.rs.ProcessingException;
 import javax.ws.rs.client.Client;
 import javax.ws.rs.client.ClientBuilder;
 import javax.ws.rs.client.WebTarget;
@@ -233,44 +232,6 @@ public class MWDFSClient {
         String filename = localFile.getName();
         long localFileSize = localFile.length();
 
-        // Check if file exists on namenode (to determine create vs append mode)
-        long existingSize = 0;
-        int sizeToFill = 0;
-        final int BLOCK_SIZE = 1048576; // 1 MiB
-        UUID lastBlockId = UUID.randomUUID(); //TODO
-        List<String> lastBlockLocations = new ArrayList<>();
-        long bytesToUpload = 0;
-        long startOffset = 0;
-
-        try {
-            javax.ws.rs.core.Response response = namenode.path(filename).request()
-                    .accept("application/json")
-                    .get();
-            if (response.getStatus() == 200) {
-                FileMetadataDTO metadata = response.readEntity(mw.namenode.dto.FileMetadataDTO.class);
-                sizeToFill = (int) (metadata.blocks().size() * BLOCK_SIZE - metadata.size());
-                lastBlockId = metadata.blocks().get(metadata.blocks().size() - 1).blockId();
-                lastBlockLocations = metadata.blocks().get(metadata.blocks().size() - 1).locations();
-                existingSize = metadata.size();
-                bytesToUpload = localFileSize - existingSize;
-                if (bytesToUpload <= 0) {
-                    System.out.println("System is append only !!!");
-                    return;
-                }
-                startOffset = existingSize;
-                System.out.println("Appending " + bytesToUpload + " bytes to existing file.");
-                System.out.println("File exists (size: " + existingSize + " bytes). Appending new data...");
-            } else {
-                bytesToUpload = localFileSize;
-                System.out.println("Creating new file '" + filename + "' (" + bytesToUpload + " bytes).");
-            }
-            response.close();
-
-        } catch (Exception ignored) {
-            //TODO;
-        }
-
-
         final int MAX_RETRIES = 5;
         UUID leaseId = null;
 
@@ -296,15 +257,61 @@ public class MWDFSClient {
                     .queryParam("leaseId", finalLeaseId.toString())
                     .request()
                     .post(javax.ws.rs.client.Entity.text(""));
-
             if (response.getStatus() == 200) {
+                System.out.println("renewing lease '" + finalLeaseId + "'");
                 response.close();
             } else {
                 response.close();
                 System.err.println("Warning: Failed to renew lease");
             }
         };
-        scheduler.scheduleAtFixedRate(renewLeaseTask, 0, 55, TimeUnit.SECONDS);
+        scheduler.scheduleAtFixedRate(renewLeaseTask, 55, 55, TimeUnit.SECONDS);
+
+        // Check if file exists on namenode (to determine create vs append mode)
+        long existingSize = 0;
+        int sizeToFill = 0;
+        final int BLOCK_SIZE = 1048576; // 1 MiB
+        UUID lastBlockId = UUID.randomUUID(); //TODO
+        List<String> lastBlockLocations = new ArrayList<>();
+        long bytesToUpload = 0;
+        long startOffset = 0;
+
+        try {
+            javax.ws.rs.core.Response response = namenode.path(filename).request()
+                    .accept("application/json")
+                    .get();
+            if (response.getStatus() == 200) {
+                FileMetadataDTO metadata = response.readEntity(mw.namenode.dto.FileMetadataDTO.class);
+                existingSize = metadata.size();
+                if(existingSize == 0) {
+                    bytesToUpload = localFileSize;
+                    System.out.println("Creating new file '" + filename + "' (" + bytesToUpload + " bytes).");
+                }else{
+                    sizeToFill = (int) (metadata.blocks().size() * BLOCK_SIZE - metadata.size());
+                    lastBlockId = metadata.blocks().get(metadata.blocks().size() - 1).blockId();
+                    lastBlockLocations = metadata.blocks().get(metadata.blocks().size() - 1).locations();
+                    bytesToUpload = localFileSize - existingSize;
+                    if (bytesToUpload <= 0) {
+                        System.out.println("System is append only !!!");
+                        scheduler.shutdown();
+                        return;
+                    }
+                    startOffset = existingSize;
+                    System.out.println("Appending " + bytesToUpload + " bytes to existing file.");
+                    System.out.println("File exists (size: " + existingSize + " bytes). Appending new data...");
+                }
+            } else {
+                String errorMsg = response.readEntity(String.class);
+                response.close();
+                scheduler.shutdown();
+                throw new MWWebServiceException("Error retrieving file metadata " + errorMsg);
+            }
+            response.close();
+
+        } catch (Exception ignored) {
+            scheduler.shutdown();
+            throw new MWWebServiceException("Error retrieving file metadata");
+        }
 
         // Read local file and upload blocks
         try (FileInputStream fis = new FileInputStream(localFile)) {
