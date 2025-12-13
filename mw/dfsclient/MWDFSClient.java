@@ -93,8 +93,7 @@ public class MWDFSClient {
 			byte[] buffer = new byte[BLOCK_SIZE];
 			int readBytes;
 			while ((readBytes = dis.read(buffer)) != -1) {
-System.err.println("read data");
-				resp = namenode.path(path).path("alloc").request().post(null);
+				resp = namenode.path(path).path("alloc").queryParam("replicas", replicas).request().post(null);
 				if (resp.getStatus() != 200) {
 					throw new MWWebServiceException("Error on alloc block: " + resp.getStatusInfo());
 				}
@@ -126,7 +125,6 @@ System.err.println("read data");
 
 	private void downloadFile(String path) throws MWWebServiceException {
 		try {
-System.err.println("HALSDOIHJUDHFOLK");
 			Response resp = namenode.path(path).request().get();
 			if (resp.getStatus() != 200) {
 				throw new MWWebServiceException("Error on getting file");

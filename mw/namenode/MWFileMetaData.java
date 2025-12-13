@@ -17,7 +17,7 @@ public class MWFileMetaData {
 
 		@Override
 		public String toString() {
-			return id + ": " + String.join(", ", servers);
+			return "{" + id + ":" + String.join(", ", servers) + "}";
 		}
 	}
 
@@ -36,7 +36,7 @@ public class MWFileMetaData {
 	}
 
 	static class LeaseUnit {
-		MWFile file;
+		MWFile file = new MWFile();
 		AtomicLong lease = new AtomicLong(0);
 
 		@Override

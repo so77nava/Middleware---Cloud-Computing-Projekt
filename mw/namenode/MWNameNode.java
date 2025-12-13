@@ -37,7 +37,8 @@ public class MWNameNode {
 	private static ArrayList<String> datanodes = new ArrayList<>();
 	private static DataOutputStream log;
 	private static FileOutputStream log_fos;
-	MWFileMetaData metadata = new MWFileMetaData();
+	static MWFileMetaData metadata = new MWFileMetaData();
+	private static final long LEASE_MAX = 5_000;//5_000_000_000L;
 
 	private synchronized boolean writeLog(String msg) {
 		try {
@@ -98,7 +99,7 @@ public class MWNameNode {
 		var v1 = metadata.map.get(filename);
 		long lease = v1.lease.get();
 		if (lease == 0) return null;
-		if (System.currentTimeMillis() - lease > 5_000_000_000L) { // lease expires after 5 seconds
+		if (System.currentTimeMillis() - lease > LEASE_MAX) { // lease expires after 5 seconds
 			boolean success = v1.lease.compareAndSet(lease, 0);
 			writeLog(String.format("U %s\n", filename));
 			if (!success) {
@@ -127,12 +128,11 @@ public class MWNameNode {
 
 		long lease = file.lease.get();
 		boolean success;
-		if (System.currentTimeMillis() - lease > 5_000_000_000L) { // lease expires after 5 seconds
+		if (System.currentTimeMillis() - lease > LEASE_MAX) { // lease expires after 5 seconds
 			success = file.lease.compareAndSet(lease, currentLease);
 		} else {
 			success = file.lease.compareAndSet(currentLease, newLease);
 		}
-		System.out.println("after lock "+ file.lease.get());
 		if (success && writeLog(String.format("L %s %s\n", filename, newLease))) {
 			return Response.ok(newLease).build();
 		} else {
@@ -154,16 +154,16 @@ public class MWNameNode {
 
 	@POST
 	@Path("{filename}/alloc")
-	public Response alloc(@PathParam("filename") String filename, @QueryParam("redundancy") int redundancy) {
-	System.out.println("alloc " + filename + redundancy);
-		if (redundancy == 0) {
-			redundancy = 1;
-		} else if (redundancy > datanodes.size()) {
-			return Response.status(500).entity("Cannot satisfy redundancy").build();
+	public Response alloc(@PathParam("filename") String filename, @QueryParam("replicas") int replicas) {
+	System.out.println("alloc " + filename + replicas);
+		if (replicas == 0) {
+			replicas = 1;
+		} else if (replicas > datanodes.size()) {
+			return Response.status(500).entity("Cannot satisfy replicas").build();
 		}
 		MWFileMetaData.FileBlock block = new MWFileMetaData.FileBlock();
 		block.id = Long.toString(metadata.idCounter.getAndIncrement());
-		for (int i = 0; i < redundancy; i++) {
+		for (int i = 0; i < replicas; i++) {
 			String server = datanodes.get((int) (datanodes.size() * Math.random()));
 			if (block.servers.contains(server)) {
 				i--; // TODO inefficient
@@ -202,6 +202,41 @@ public class MWNameNode {
 		}
 		URI uri = UriBuilder.fromUri("http://[::]/").port(60998).build();
 		try {
+			FileInputStream fis = new FileInputStream("namenode.log");
+			DataInputStream dis = new DataInputStream(new BufferedInputStream(fis));
+			String line;
+			while ((line = dis.readLine()) != null) {
+				char cmd = line.charAt(0);
+				switch (cmd) {
+				case 'I':
+					metadata.idCounter.set(Long.parseLong(line.substring(2)));
+					break;
+				case 'U':
+					var fileu = metadata.map.get(line.substring(2));
+					fileu.lease.set(0);
+					break;
+				case 'L':
+					String remain = line.substring(2);
+					int iSpace = remain.indexOf(' ');
+					String filename = remain.substring(0, iSpace);
+					var file = metadata.map.get(filename);
+					if (file == null) {
+						file = new MWFileMetaData.LeaseUnit();
+						metadata.map.put(filename, file);
+					}
+					file.lease.set(Long.parseLong(remain.substring(iSpace+1)));
+					break;
+				case 'D':
+					metadata.map.remove(line.substring(2));
+					break;
+				case 'C':
+					// metadata.map.get(filename).file = file;
+					break;
+				}
+			}
+			dis.close();
+			fis.close();
+
 			log_fos = new FileOutputStream("namenode.log");
 			log = new DataOutputStream(new BufferedOutputStream(log_fos));
 		} catch (IOException e) {
@@ -209,15 +244,11 @@ public class MWNameNode {
 			return;
 		}
 		try {
-			// MWRegistryClient registry = new MWRegistryClient();
 			String ip = InetAddress.getLocalHost().getHostAddress().toString();
 			System.out.println("Server IP:" + ip);
-			// registry.putValue("gruppe8", "path-nick", "address", String.format("http://%s:60998/path", ip));
 		} catch (UnknownHostException e)  {
 			System.out.println("Failed to get server IP");
-		} /*catch (MWWebServiceException e) {
-			System.out.println("Failed to set value in registry: " + e.getMessage());
-		}*/
+		}
 		ResourceConfig config = new ResourceConfig(MWNameNode.class);
 		GrizzlyHttpServerFactory.createHttpServer(uri, config);
 	}
