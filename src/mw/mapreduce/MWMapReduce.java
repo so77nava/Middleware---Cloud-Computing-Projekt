@@ -10,10 +10,6 @@ import mw.mapreduce.reader.MWReader;
 import mw.mapreduce.reader.MWReduceReader;
 import mw.mapreduce.util.MWPair;
 
-import mw.mapreduce.jobs.friendsort.MWFriendSortJob;
-import mw.mapreduce.jobs.friendextract.MWFriendExtractJob;
-import mw.mapreduce.jobs.friendcount.MWFriendCountJob;
-
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -48,8 +44,7 @@ public class MWMapReduce {
         String tmpPrefix = args[2];
         String outPrefix = args[3];
 
-        MWJob job = createJob(app);
-        job.validate();
+        MWJob job = (MWJob) Class.forName(app).getDeclaredConstructor().newInstance();
 
         int numMappers = getConfiguredInt("mw.mappers", 4);
         int numReducers = getConfiguredInt("mw.reducers", 2);
@@ -71,22 +66,7 @@ public class MWMapReduce {
         System.out.println("MapReduce-Job '" + app + "' abgeschlossen.");
     }
 
-    /**
-     * Erzeugt eine Job-Instanz basierend auf der App-Kennung.
-     */
-    private static MWJob createJob(String app) throws Exception {
-        switch (app.toLowerCase()) {
-            case "friendsort":
-                return new MWFriendSortJob();
-            case "friendcount":
-                return new MWFriendCountJob();
-            case "friendextract":
-                return new MWFriendExtractJob();
-            default:
-                System.out.println("Unbekannte App '" + app + "', verwende generischen MWJob.");
-                return new MWJob();
-        }
-    }
+
 
     /**
      * Liest eine ganzzahlige Konfiguration aus System-Properties,
