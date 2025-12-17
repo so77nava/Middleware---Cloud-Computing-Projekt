@@ -100,11 +100,11 @@ In diesem Paket befindet sich die Steuerlogik des Frameworks.
 
 In diesem Paket liegen die konkreten MapReduce-Anwendungen.
 
-- `mw.mapreduce.jobs.friendsort`
+- `mw.mapreduce.friendsort`
   - Anwendung zur Sortierung von Freundschaftszahlen.
-- `mw.mapreduce.jobs.friendextract` (optional)
+- `mw.mapreduce.friendextract` (optional)
   - Anwendung zur Extraktion von Freundschaftsbeziehungen aus HTML-Profilen.
-- `mw.mapreduce.jobs.friendcount`
+- `mw.mapreduce.friendcount`
   - Anwendung zur Zusammenführung von Freundschaftsbeziehungen und Namen.
 
 Jede Anwendung hat eigene `MWMapper`-/`MWReducer`-Subklassen und eine `MWJob`-Subklasse.
@@ -429,7 +429,7 @@ Zur Ergänzung werden hier die Anforderungen an die konkreten Jobs zusammengefas
 
 ### 5.1 Anwendung `friendsort`
 
-**Paket:** `mw.mapreduce.jobs.friendsort`
+**Paket:** `mw.mapreduce.friendsort`
 
 Zunächst wird das Ein- und Ausgabeschema definiert.
 
@@ -466,7 +466,7 @@ Zunächst wird das Ein- und Ausgabeschema definiert.
 
 ### 5.2 Anwendung `friendextract` (optional)
 
-**Paket:** `mw.mapreduce.jobs.friendextract`
+**Paket:** `mw.mapreduce.friendextract`
 
 Hier werden zunächst die Datenquelle und das Ziel beschrieben.
 
@@ -505,7 +505,7 @@ Hier werden zunächst die Datenquelle und das Ziel beschrieben.
 
 ### 5.3 Anwendung `friendcount`
 
-**Paket:** `mw.mapreduce.jobs.friendcount`
+**Paket:** `mw.mapreduce.friendcount`
 
 Auch hier wird zunächst das Datenformat der Eingabe erläutert.
 
@@ -584,8 +584,8 @@ Abschließend wird kurz umrissen, welche Artefakte im Rahmen der Übung entstehe
   - `mw.mapreduce.core`: `MWContext`, `MWMapContext`, `MWReduceContext`, `MWMapper`, `MWReducer`, `MWJob`.
   - `mw.mapreduce`: `MWMapReduce`.
 - Konkrete Anwendungen:
-  - `mw.mapreduce.jobs.friendsort` inkl. `MWFriendSortJob`.
-  - `mw.mapreduce.jobs.friendcount` inkl. `MWFriendCountJob`.
-  - Optional: `mw.mapreduce.jobs.friendextract` inkl. `MWFriendExtractJob`.
+  - `mw.mapreduce.friendsort` inkl. `MWFriendSortJob`.
+  - `mw.mapreduce.friendcount` inkl. `MWFriendCountJob`.
+  - Optional: `mw.mapreduce.friendextract` inkl. `MWFriendExtractJob`.
 
 Dieses Dokument beschreibt damit vollständig und in einem einzigen Artefakt, was im Rahmen der Übung implementiert werden soll.
