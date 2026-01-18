@@ -31,9 +31,6 @@ public class MWZooKeeperImpl {
 	}
 
 	public synchronized MWZooKeeperTxn processWriteRequest(MWZooKeeperRequest request, long zxid) {
-		//
-		// FIXME: Implement
-		//
 		switch(request.getOperation()){
 			case CREATE:
 				return handleCreate(request,zxid);
@@ -85,10 +82,46 @@ public class MWZooKeeperImpl {
 	}
 
 	public synchronized MWZooKeeperResponse applyTxn(MWZooKeeperTxn txn, long zxid) {
-		//
-		// FIXME: Implement
-		//
-		return null;
+		MWZooKeeperResponse response = new MWZooKeeperResponse();
+		response.setPath(txn.path);
+
+		switch(txn.operation){
+			case CREATE:
+				if(confirmedState.containsKey(txn.path)){
+					response.setException(new MWZooKeeperException("Path already exists"));
+					return response;
+				}
+				confirmedState.put(txn.path, txn.nodeData);
+				actualState.remove(txn.path);
+				response.setData(txn.nodeData.data());
+				response.setStat(txn.nodeData.stats());
+				break;
+
+			case DELETE:
+				if(!confirmedState.containsKey(txn.path)){
+					response.setException(new MWZooKeeperException("Path doesn't exist"));
+					return response;
+				}
+				confirmedState.remove(txn.path);
+				actualState.remove(txn.path);
+				break;
+
+			case SET_DATA:
+				if(!confirmedState.containsKey(txn.path)){
+					response.setException(new MWZooKeeperException("Path doesn't exist"));
+					return response;
+				}
+				confirmedState.put(txn.path, txn.nodeData);
+				actualState.remove(txn.path);
+				response.setData(txn.nodeData.data());
+				response.setStat(txn.nodeData.stats());
+				break;
+
+			default:
+				response.setException(new MWZooKeeperException("Unknown operation: " + txn.operation));
+		}
+
+		return response;
 	}
 
 }
