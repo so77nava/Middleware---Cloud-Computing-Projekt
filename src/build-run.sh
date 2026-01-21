@@ -55,6 +55,10 @@ fi
 TWEET_FILE="$SRC_ROOT/tweets/tweets.dump"
 THREAD_PER_TARGETS="4"
 
+if [ "$CLASS_NAME" = "mw.zookeeper.MWZooKeeperServer" ]; then
+  CLASSPATH="$CLASSPATH:$SRC_ROOT/zookeeper/log4j2.properties"
+fi
+
 if [ "$CLASS_NAME" = "mw.hybridcloud.MWTweetProvider" ]; then
   java -cp "$OUT_DIR:$CLASSPATH" "$CLASS_NAME" "$TWEET_FILE" "$THREAD_PER_TARGETS"
 else

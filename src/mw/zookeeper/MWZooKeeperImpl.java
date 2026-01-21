@@ -1,28 +1,38 @@
 package mw.zookeeper;
 
+import java.io.Serializable;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 
 
 
 public class MWZooKeeperImpl {
 
-	public record NodeData(byte[] data , MWZooKeeperStat stats){
+	public record NodeData(byte[] data , MWZooKeeperStat stats) implements Serializable {
 
 	}
 
 	private final HashMap<String,NodeData> confirmedState = new HashMap<>();
-	private final HashMap<String,MWZooKeeperTxn> actualState = new HashMap<>();
+	private final HashMap<String,List<MWZooKeeperTxn>> actualState = new HashMap<>();
 
 	public synchronized MWZooKeeperResponse processReadRequest(MWZooKeeperRequest request) {
 		String path = request.getPath();
 		NodeData nodeData = confirmedState.get(path);
-		int confirmedVersion = nodeData.stats().getVersion();
 		MWZooKeeperResponse response = new MWZooKeeperResponse();
-		if(request.getVersion() != confirmedVersion){
-			response.setException(new MWZooKeeperException("confirmed version " + confirmedVersion + " required version " +
+		if(nodeData == null){
+			response.setException(new MWZooKeeperException("Path " + request.getPath() + " doesn't exists" +
 					request.getVersion()));
 			return response;
+		}
+		int confirmedVersion = nodeData.stats().getVersion();
+		if(request.getVersion() != -1){
+			if(request.getVersion() != confirmedVersion){
+				response.setException(new MWZooKeeperException("confirmed version " + confirmedVersion + " required version " +
+						request.getVersion()));
+				return response;
+			}
 		}
 		response.setData(nodeData.data());
 		response.setStat(nodeData.stats());
@@ -47,52 +57,59 @@ public class MWZooKeeperImpl {
 	private MWZooKeeperTxn handleCreate(MWZooKeeperRequest request , long zxid){
 		if(confirmedState.containsKey(request.getPath()) || actualState.containsKey(request.getPath())){
 			System.err.println("Path " + request.getPath() + " already exists");
-			return null;
+			NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0, Instant.now().toEpochMilli(),zxid));
+			return new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid,0,false);
 		}
 		NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0, Instant.now().toEpochMilli(),zxid));
-		MWZooKeeperTxn transaction =  new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid);
-		actualState.put(request.getPath(),transaction);
+		MWZooKeeperTxn transaction =  new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid,0,true);
+		List<MWZooKeeperTxn> txnList = new ArrayList<>();
+		txnList.add(transaction);
+		actualState.put(request.getPath(),txnList);
 		return transaction;
 	}
 
 	private MWZooKeeperTxn handleDelete(MWZooKeeperRequest request , long zxid ){
 		if(!confirmedState.containsKey(request.getPath()) && !actualState.containsKey(request.getPath())){
 			System.err.println("Path " + request.getPath() + " doesn't exists");
-			return null;
+			NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0, Instant.now().toEpochMilli(),zxid));
+			return new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid,request.getVersion(),false);
 		}
-		return new MWZooKeeperTxn(request.getPath(),request.getOperation(),null,zxid);
+		if(!isCorrectVersion(request)){
+			NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0, Instant.now().toEpochMilli(),zxid));
+			return new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid,request.getVersion(),false);
+		}
+		return getTxn(request,zxid);
 	}
 
 	private MWZooKeeperTxn handleOverwrite(MWZooKeeperRequest request , long zxid){
-		int requestVersion = request.getVersion();
-		if(!confirmedState.containsKey(request.getPath()) && !actualState.containsKey(request.getPath()) ){
+		if(!confirmedState.containsKey(request.getPath()) ){
 			System.err.println("Path " + request.getPath() + " doesn't exists");
-			return null;
+			NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0, Instant.now().toEpochMilli(),zxid));
+			return new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid,request.getVersion(),false);
 		}
-		if(actualState.containsKey(request.getPath()) && actualState.get(request.getPath()).nodeData.stats.getVersion() != requestVersion){
-			return null;
+		if(!isCorrectVersion(request)){
+			NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0, Instant.now().toEpochMilli(),zxid));
+			return new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid,request.getVersion(),false);
 		}
-		if(!actualState.containsKey(request.getPath()) && confirmedState.get(request.getPath()).stats().getVersion() != requestVersion){
-			return null;
-		}
-		NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(requestVersion+1, Instant.now().toEpochMilli(),zxid));
-		MWZooKeeperTxn transaction =  new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid);
-		actualState.put(request.getPath(),transaction);
-		return transaction;
+		return getTxn(request,zxid);
 	}
 
 	public synchronized MWZooKeeperResponse applyTxn(MWZooKeeperTxn txn, long zxid) {
 		MWZooKeeperResponse response = new MWZooKeeperResponse();
+		if(!txn.isValid){
+			response.setException(new MWZooKeeperException("transaction can't be applied"));
+			return response;
+		}
 		response.setPath(txn.path);
-
 		switch(txn.operation){
 			case CREATE:
 				if(confirmedState.containsKey(txn.path)){
 					response.setException(new MWZooKeeperException("Path already exists"));
+					removeTxnFromActualState(txn);
 					return response;
 				}
 				confirmedState.put(txn.path, txn.nodeData);
-				actualState.remove(txn.path);
+				removeTxnFromActualState(txn);
 				response.setData(txn.nodeData.data());
 				response.setStat(txn.nodeData.stats());
 				break;
@@ -100,19 +117,31 @@ public class MWZooKeeperImpl {
 			case DELETE:
 				if(!confirmedState.containsKey(txn.path)){
 					response.setException(new MWZooKeeperException("Path doesn't exist"));
+					removeTxnFromActualState(txn);
+					return response;
+				}
+				if(txn.requestVersion != -1 && confirmedState.get(txn.path).stats().getVersion() != txn.requestVersion){
+					response.setException(new MWZooKeeperException("Path doesn't exist"));
+					removeTxnFromActualState(txn);
 					return response;
 				}
 				confirmedState.remove(txn.path);
-				actualState.remove(txn.path);
+				removeTxnFromActualState(txn);
 				break;
 
 			case SET_DATA:
 				if(!confirmedState.containsKey(txn.path)){
 					response.setException(new MWZooKeeperException("Path doesn't exist"));
+					removeTxnFromActualState(txn);
+					return response;
+				}
+				if(txn.requestVersion != -1 && confirmedState.get(txn.path).stats().getVersion() != txn.requestVersion){
+					response.setException(new MWZooKeeperException("Path doesn't exist"));
+					removeTxnFromActualState(txn);
 					return response;
 				}
 				confirmedState.put(txn.path, txn.nodeData);
-				actualState.remove(txn.path);
+				removeTxnFromActualState(txn);
 				response.setData(txn.nodeData.data());
 				response.setStat(txn.nodeData.stats());
 				break;
@@ -122,6 +151,43 @@ public class MWZooKeeperImpl {
 		}
 
 		return response;
+	}
+
+	private void removeTxnFromActualState(MWZooKeeperTxn txn){
+		List<MWZooKeeperTxn> txnList = actualState.get(txn.path);
+		if(txnList != null){
+			txnList.remove(txn);
+			if(txnList.isEmpty()){
+				actualState.remove(txn.path);
+			}
+		}
+	}
+
+	private boolean isCorrectVersion(MWZooKeeperRequest request){
+		int requestVersion = request.getVersion();
+		if(requestVersion != -1){
+			if(actualState.containsKey(request.getPath()) && actualState.get(request.getPath()).get(0).nodeData.stats.getVersion() != requestVersion){
+				return false;
+			}
+            return actualState.containsKey(request.getPath()) || confirmedState.get(request.getPath()).stats().getVersion() == requestVersion;
+		}
+		return true;
+	}
+
+	private MWZooKeeperTxn getTxn(MWZooKeeperRequest request ,  long zxid){
+		long requestVersion = request.getVersion();
+		int nextVersion;
+		if(actualState.containsKey(request.getPath())){
+			nextVersion = actualState.get(request.getPath()).get(0).nodeData.stats.getVersion();
+		} else {
+			nextVersion = confirmedState.get(request.getPath()).stats().getVersion() + 1;
+			List<MWZooKeeperTxn> txnList = new ArrayList<>();
+			actualState.put(request.getPath(), txnList);
+		}
+		NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(nextVersion, Instant.now().toEpochMilli(),zxid));
+		MWZooKeeperTxn transaction = new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid,requestVersion,true);
+		actualState.get(request.getPath()).add(transaction);
+		return transaction;
 	}
 
 }

@@ -1,9 +1,15 @@
 package mw.zookeeper;
 
+import java.io.BufferedReader;
+import java.io.FileReader;
 import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
 
 
 /**
@@ -12,6 +18,271 @@ import java.net.Socket;
  * Note: The implementation of this class is not thread-safe.
  */
 public class MWZooKeeper {
+
+	private static List<Integer> replicaPorts = new ArrayList<>();
+	private static Random random = new Random();
+
+	public static void main(String[] args) {
+		loadReplicaPorts();
+
+		MWZooKeeper zk = new MWZooKeeper();
+
+		System.out.println("ZooKeeper Shell - Type 'help' for commands, 'exit' to quit");
+
+		java.util.Scanner scanner = new java.util.Scanner(System.in);
+
+		while (true) {
+			System.out.print("> ");
+			String line = scanner.nextLine().trim();
+
+			if (line.isEmpty()) {
+				continue;
+			}
+
+			String[] cmdArgs = parseCommandLine(line);
+			if (cmdArgs.length == 0) {
+				continue;
+			}
+
+			String command = cmdArgs[0].toLowerCase();
+
+			if (command.equals("exit") || command.equals("quit")) {
+				System.out.println("Goodbye!");
+				break;
+			}
+
+			if (command.equals("help")) {
+				printHelp();
+				continue;
+			}
+
+			if (command.equals("benchmark")) {
+				try {
+					if (cmdArgs.length < 2) {
+						System.err.println("Error: benchmark command requires <n> argument");
+						continue;
+					}
+					int n = Integer.parseInt(cmdArgs[1]);
+					runBenchmark(zk, n);
+				} catch (NumberFormatException e) {
+					System.err.println("FAILED: Invalid number - " + e.getMessage());
+				}
+				continue;
+			}
+
+			try {
+				processCommand(zk, cmdArgs);
+			} catch (MWZooKeeperException e) {
+				System.err.println("FAILED: " + e.getMessage());
+			} catch (NumberFormatException e) {
+				System.err.println("FAILED: Invalid version number - " + e.getMessage());
+			} catch (ArrayIndexOutOfBoundsException e) {
+				System.err.println("FAILED: Missing required argument(s)");
+				printHelp();
+			}
+		}
+
+		scanner.close();
+	}
+
+	private static void loadReplicaPorts() {
+		try (BufferedReader br = new BufferedReader(new FileReader("mw/zookeeper/replicas.txt"))) {
+			String line;
+			while ((line = br.readLine()) != null) {
+				line = line.trim();
+				if (!line.isEmpty()) {
+					replicaPorts.add(Integer.parseInt(line));
+				}
+			}
+		} catch (IOException e) {
+			System.err.println("Warning: Could not load replicas.txt, using default port 12345");
+			replicaPorts.add(12345);
+		}
+	}
+
+	private static int getRandomPort() {
+		return replicaPorts.get(random.nextInt(replicaPorts.size()));
+	}
+
+	private static void runBenchmark(MWZooKeeper zk, int n) {
+		String basePath = "/benchmark_" + System.currentTimeMillis();
+		long totalReadTime = 0;
+		long totalWriteTime = 0;
+		int successfulReads = 0;
+		int successfulWrites = 0;
+
+		System.out.println("Running benchmark with " + n + " operations...");
+
+		try {
+			connectToRandomReplica(zk);
+			String createPath = zk.create(basePath, "initial".getBytes(StandardCharsets.UTF_8), false);
+			System.out.println("Created benchmark path: " + createPath);
+		} catch (Exception e) {
+			System.err.println("Failed to create benchmark path: " + e.getMessage());
+			return;
+		}
+
+		for (int i = 0; i < n; i++) {
+			try {
+				connectToRandomReplica(zk);
+				long start = System.nanoTime();
+				String data = "data_" + i;
+				zk.setData(basePath, data.getBytes(StandardCharsets.UTF_8), -1);
+				long end = System.nanoTime();
+				totalWriteTime += (end - start);
+				successfulWrites++;
+			} catch (Exception e) {
+				System.err.println("Write operation " + i + " failed: " + e.getMessage());
+			}
+
+			try {
+				connectToRandomReplica(zk);
+				long start = System.nanoTime();
+				MWZooKeeperStat stat = new MWZooKeeperStat();
+				zk.getData(basePath, stat);
+				long end = System.nanoTime();
+				totalReadTime += (end - start);
+				successfulReads++;
+			} catch (Exception e) {
+				System.err.println("Read operation " + i + " failed: " + e.getMessage());
+			}
+
+			if (i % 2 == 0 && i < n / 2) {
+				try {
+					connectToRandomReplica(zk);
+					String subPath = basePath + "/node_" + i;
+					long start = System.nanoTime();
+					zk.create(subPath, ("sub_" + i).getBytes(StandardCharsets.UTF_8), false);
+					long end = System.nanoTime();
+					totalWriteTime += (end - start);
+					successfulWrites++;
+				} catch (Exception e) {
+					System.err.println("Create operation " + i + " failed: " + e.getMessage());
+				}
+			}
+		}
+
+		double avgReadTime = successfulReads > 0 ? (totalReadTime / 1_000_000.0) / successfulReads : 0;
+		double avgWriteTime = successfulWrites > 0 ? (totalWriteTime / 1_000_000.0) / successfulWrites : 0;
+
+		System.out.println("\nBenchmark Results:");
+		System.out.println("reads: " + String.format("%.2f", avgReadTime) + " ms");
+		System.out.println("writes: " + String.format("%.2f", avgWriteTime) + " ms");
+		System.out.println("Successful reads: " + successfulReads);
+		System.out.println("Successful writes: " + successfulWrites);
+	}
+
+	private static void connectToRandomReplica(MWZooKeeper zk) throws IOException {
+		if (zk.socket != null && !zk.socket.isClosed()) {
+			try {
+				zk.closeConnection();
+			} catch (IOException ignored) {
+			}
+		}
+		int port = getRandomPort();
+		zk.openConnection("localhost", port);
+	}
+
+	private static void printHelp() {
+		System.out.println("Available commands:");
+		System.out.println("  create <path> <data> [ephemeral]  - Create a node (ephemeral: true/false, default: false)");
+		System.out.println("  delete <path> [version]           - Delete a node (version: default -1 for any version)");
+		System.out.println("  set <path> <data> [version]       - Set data on a node (version: default -1 for any version)");
+		System.out.println("  get <path>                        - Get data from a node");
+		System.out.println("  benchmark <n>                     - Run benchmark with n operations");
+		System.out.println("  help                              - Show this help message");
+		System.out.println("  exit                              - Exit the shell");
+	}
+
+	private static String[] parseCommandLine(String line) {
+		java.util.List<String> tokens = new java.util.ArrayList<>();
+		StringBuilder current = new StringBuilder();
+		boolean inQuotes = false;
+
+		for (int i = 0; i < line.length(); i++) {
+			char c = line.charAt(i);
+			if (c == '"') {
+				inQuotes = !inQuotes;
+			} else if (c == ' ' && !inQuotes) {
+				if (current.length() > 0) {
+					tokens.add(current.toString());
+					current = new StringBuilder();
+				}
+			} else {
+				current.append(c);
+			}
+		}
+
+		if (current.length() > 0) {
+			tokens.add(current.toString());
+		}
+
+		return tokens.toArray(new String[0]);
+	}
+
+	private static void processCommand(MWZooKeeper zk, String[] args) throws MWZooKeeperException {
+		String command = args[0].toLowerCase();
+
+		try {
+			connectToRandomReplica(zk);
+		} catch (IOException e) {
+			throw new MWZooKeeperException("Failed to connect to replica: " + e.getMessage());
+		}
+
+		switch (command) {
+			case "create":
+				if (args.length < 3) {
+					System.err.println("Error: create command requires <path> and <data> arguments");
+					return;
+				}
+				String path = args[1];
+				String data = args[2];
+				boolean ephemeral = args.length > 3 && Boolean.parseBoolean(args[3]);
+				String createdPath = zk.create(path, data.getBytes(StandardCharsets.UTF_8), ephemeral);
+				System.out.println("SUCCESS: Node created at path: " + createdPath);
+				break;
+
+			case "delete":
+				if (args.length < 2) {
+					System.err.println("Error: delete command requires <path> argument");
+					return;
+				}
+				path = args[1];
+				int deleteVersion = args.length > 2 ? Integer.parseInt(args[2]) : -1;
+				zk.delete(path, deleteVersion);
+				System.out.println("SUCCESS: Node deleted at path: " + path);
+				break;
+
+			case "set":
+				if (args.length < 3) {
+					System.err.println("Error: set command requires <path> and <data> arguments");
+					return;
+				}
+				path = args[1];
+				String setData = args[2];
+				int setVersion = args.length > 3 ? Integer.parseInt(args[3]) : -1;
+				MWZooKeeperStat stat = zk.setData(path, setData.getBytes(StandardCharsets.UTF_8), setVersion);
+				System.out.println("SUCCESS: Data set at path: " + path + ", version: " + stat.getVersion());
+				break;
+
+			case "get":
+				if (args.length < 2) {
+					System.err.println("Error: get command requires <path> argument");
+					return;
+				}
+				path = args[1];
+				MWZooKeeperStat getStat = new MWZooKeeperStat();
+				byte[] getData = zk.getData(path, getStat);
+				String dataStr = new String(getData, StandardCharsets.UTF_8);
+				System.out.println("SUCCESS: Data retrieved from path: " + path);
+				System.out.println("Data: " + dataStr);
+				System.out.println("Version: " + getStat.getVersion());
+				break;
+
+			default:
+				System.err.println("Error: Unknown command '" + command + "'. Type 'help' for available commands.");
+		}
+	}
 
 	// #####################
 	// # ZOOKEEPER METHODS #

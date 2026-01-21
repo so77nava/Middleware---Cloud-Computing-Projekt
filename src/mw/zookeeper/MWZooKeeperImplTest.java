@@ -19,6 +19,12 @@ public class MWZooKeeperImplTest {
 		test.testSetReplication();
 		System.out.println("testPassiveReplication: Test that MWZooKeeperImpl seems to implement passive replication");
 		test.testPassiveReplication();
+		System.out.println("testPassiveReplicationWithPendingTransactions: Test passive replication with unapplied transactions");
+		test.testPassiveReplicationWithPendingTransactions();
+		System.out.println("testMultiplePendingTransactionsSameVersion: Test multiple pending transactions on same version");
+		test.testMultiplePendingTransactionsSameVersion();
+		System.out.println("testOutOfOrderApplyWithMultiplePending: Test out-of-order apply with multiple pending transactions");
+		test.testOutOfOrderApplyWithMultiplePending();
 		System.out.println("SUCCESS: Tests completed successfully");
 	}
 
@@ -208,6 +214,273 @@ public class MWZooKeeperImplTest {
 		assertTrue(initialError != null && replicatedError != null, "Internal error");
 		assertTrue(initialError.toString().equals(replicatedError.toString()),
 				"Error message changed unexpectedly");
+	}
+
+	void testPassiveReplicationWithPendingTransactions() {
+		// Leader: process(create(a))=1
+		// Follower1: read(a) -> err
+		// Leader: apply(1)
+		// Follower1: apply(1), read(a) -> ok (version=0)
+		// Follower2: process(set(a,42,version=0))=2
+		// Follower1: read(a) -> ok (still version=0, previous data)
+		// Follower2: apply(2)
+		// Follower1: apply(2), read(a) -> ok (version=1, new data)
+
+		String nodePath = "/testNode";
+
+		MWZooKeeperImpl leaderState = newImpl();
+		MWZooKeeperRequest createRequest = new MWZooKeeperRequest(MWZooKeeperOperation.CREATE, nodePath);
+		createRequest.setData(new byte[] {40});
+		MWZooKeeperTxn createTxn = leaderState.processWriteRequest(createRequest, 1);
+
+		MWZooKeeperImpl follower1State = newImpl();
+		MWZooKeeperResponse readResult = follower1State.processReadRequest(
+				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, nodePath));
+		assertTrue(isResultException(readResult), "Follower must not see unapplied transaction");
+
+		MWZooKeeperResponse leaderApplyResponse = leaderState.applyTxn(createTxn, 1);
+		assertNoException(leaderApplyResponse, "Leader apply must succeed");
+
+		MWZooKeeperResponse follower1ApplyResponse = follower1State.applyTxn(copy(createTxn), 1);
+		assertNoException(follower1ApplyResponse, "Follower1 apply must succeed");
+
+		readResult = follower1State.processReadRequest(
+				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, nodePath));
+		assertNoException(readResult, "Follower1 must read node after apply");
+		checkData(nodePath, follower1State, (byte) 40);
+		try {
+			assertTrue(readResult.getStat().getVersion() == 0, "Initial version must be 0");
+		} catch (MWZooKeeperException e) {
+			throw new AssertionError("Failed to get stat");
+		}
+
+		MWZooKeeperImpl follower2State = newImpl();
+		follower2State.applyTxn(copy(createTxn), 1);
+		MWZooKeeperRequest setRequest = new MWZooKeeperRequest(MWZooKeeperOperation.SET_DATA, nodePath);
+		setRequest.setVersion(0);
+		setRequest.setData(new byte[] {42});
+		MWZooKeeperTxn setTxn = follower2State.processWriteRequest(setRequest, 2);
+
+		readResult = follower1State.processReadRequest(
+				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, nodePath));
+		assertNoException(readResult, "Follower1 must still read old version");
+		checkData(nodePath, follower1State, (byte) 40);
+		try {
+			assertTrue(readResult.getStat().getVersion() == 0, "Version must still be 0");
+		} catch (MWZooKeeperException e) {
+			throw new AssertionError("Failed to get stat");
+		}
+
+		MWZooKeeperResponse follower2ApplyResponse = follower2State.applyTxn(setTxn, 2);
+		assertNoException(follower2ApplyResponse, "Follower2 apply must succeed");
+
+		MWZooKeeperResponse follower1ApplySetResponse = follower1State.applyTxn(copy(setTxn), 2);
+		assertNoException(follower1ApplySetResponse, "Follower1 apply set must succeed");
+
+		readResult = follower1State.processReadRequest(
+				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, nodePath));
+		assertNoException(readResult, "Follower1 must read updated node");
+		checkData(nodePath, follower1State, (byte) 42);
+		try {
+			assertTrue(readResult.getStat().getVersion() == 1, "Version must now be 1");
+		} catch (MWZooKeeperException e) {
+			throw new AssertionError("Failed to get stat");
+		}
+	}
+
+	void testMultiplePendingTransactionsSameVersion() {
+		// Leader: process(create(a,data=10))=1, apply(1)
+		// Follower1: apply(1), read(a) -> ok (version=0, data=10)
+		// Follower2: apply(1)
+		// Leader: process(set(a,data=20,version=0))=2, process(set(a,data=30,version=0))=3, process(set(a,data=40,version=0))=4
+		// Follower1: read(a) -> ok (still version=0, data=10 - no pending transactions applied)
+		// Leader: apply(2), apply(3), apply(4)
+		// Follower1: apply(2), read(a) -> ok (version=1, data=20)
+		// Follower1: apply(3), read(a) -> ok (version=1, data=20 - txn3 fails due to version mismatch)
+		// Follower1: apply(4), read(a) -> ok (version=1, data=20 - txn4 fails due to version mismatch)
+		// Follower2: apply(2), apply(3), apply(4), read(a) -> ok (version=1, data=20)
+
+		String nodePath = "/multiPending";
+
+		MWZooKeeperImpl leaderState = newImpl();
+		MWZooKeeperRequest createRequest = new MWZooKeeperRequest(MWZooKeeperOperation.CREATE, nodePath);
+		createRequest.setData(new byte[] {10});
+		MWZooKeeperTxn createTxn = leaderState.processWriteRequest(createRequest, 1);
+		leaderState.applyTxn(createTxn, 1);
+
+		MWZooKeeperImpl follower1State = newImpl();
+		follower1State.applyTxn(copy(createTxn), 1);
+		MWZooKeeperResponse readResult = follower1State.processReadRequest(
+				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, nodePath));
+		assertNoException(readResult, "Follower1 must read created node");
+		checkData(nodePath, follower1State, (byte) 10);
+
+		MWZooKeeperImpl follower2State = newImpl();
+		follower2State.applyTxn(copy(createTxn), 1);
+
+		MWZooKeeperRequest setRequest2 = new MWZooKeeperRequest(MWZooKeeperOperation.SET_DATA, nodePath);
+		setRequest2.setVersion(0);
+		setRequest2.setData(new byte[] {20});
+		MWZooKeeperTxn setTxn2 = leaderState.processWriteRequest(setRequest2, 2);
+
+		MWZooKeeperRequest setRequest3 = new MWZooKeeperRequest(MWZooKeeperOperation.SET_DATA, nodePath);
+		setRequest3.setVersion(0);
+		setRequest3.setData(new byte[] {30});
+		MWZooKeeperTxn setTxn3 = leaderState.processWriteRequest(setRequest3, 3);
+
+		MWZooKeeperRequest setRequest4 = new MWZooKeeperRequest(MWZooKeeperOperation.SET_DATA, nodePath);
+		setRequest4.setVersion(0);
+		setRequest4.setData(new byte[] {40});
+		MWZooKeeperTxn setTxn4 = leaderState.processWriteRequest(setRequest4, 4);
+
+		readResult = follower1State.processReadRequest(
+				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, nodePath));
+		assertNoException(readResult, "Follower1 must still read old version");
+		checkData(nodePath, follower1State, (byte) 10);
+
+		leaderState.applyTxn(setTxn2, 2);
+		leaderState.applyTxn(setTxn3, 3);
+		leaderState.applyTxn(setTxn4, 4);
+
+		MWZooKeeperResponse apply2Response = follower1State.applyTxn(copy(setTxn2), 2);
+		assertNoException(apply2Response, "First set must succeed");
+		readResult = follower1State.processReadRequest(
+				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, nodePath));
+		assertNoException(readResult, "Follower1 must read updated node");
+		checkData(nodePath, follower1State, (byte) 20);
+		try {
+			assertTrue(readResult.getStat().getVersion() == 1, "Version must be 1");
+		} catch (MWZooKeeperException e) {
+			throw new AssertionError("Failed to get stat");
+		}
+
+		MWZooKeeperResponse apply3Response = follower1State.applyTxn(copy(setTxn3), 3);
+		assertTrue(isResultException(apply3Response), "Second set must fail due to version mismatch");
+		checkData(nodePath, follower1State, (byte) 20);
+
+		MWZooKeeperResponse apply4Response = follower1State.applyTxn(copy(setTxn4), 4);
+		assertTrue(isResultException(apply4Response), "Third set must fail due to version mismatch");
+		checkData(nodePath, follower1State, (byte) 20);
+
+		follower2State.applyTxn(copy(setTxn2), 2);
+		follower2State.applyTxn(copy(setTxn3), 3);
+		follower2State.applyTxn(copy(setTxn4), 4);
+		checkData(nodePath, follower2State, (byte) 20);
+		readResult = follower2State.processReadRequest(
+				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, nodePath));
+		try {
+			assertTrue(readResult.getStat().getVersion() == 1, "Follower2 version must be 1");
+		} catch (MWZooKeeperException e) {
+			throw new AssertionError("Failed to get stat");
+		}
+	}
+
+	void testOutOfOrderApplyWithMultiplePending() {
+		// Leader: process(create(a,data=5))=1, apply(1)
+		// Follower1: apply(1)
+		// Leader: process(set(a,data=15,version=0))=2, process(set(a,data=25,version=1))=3
+		// Leader: apply(2), apply(3)
+		// Follower1: read(a) -> ok (version=0, data=5 - no pending applied yet)
+		// Follower2: apply(1), apply(3), read(a) -> err (txn3 fails, version mismatch)
+		// Follower2: apply(2), read(a) -> ok (version=1, data=15)
+		// Follower1: apply(2), apply(3), read(a) -> ok (version=2, data=25)
+		// Leader: process(delete(a,version=2))=4, process(delete(a,version=2))=5
+		// Leader: apply(4), apply(5)
+		// Follower1: apply(4), read(a) -> err (node deleted)
+		// Follower1: apply(5), read(a) -> err (second delete fails but node still deleted)
+		// Follower2: apply(3), apply(4), apply(5), read(a) -> err
+
+		String nodePath = "/outOfOrder";
+
+		MWZooKeeperImpl leaderState = newImpl();
+		MWZooKeeperRequest createRequest = new MWZooKeeperRequest(MWZooKeeperOperation.CREATE, nodePath);
+		createRequest.setData(new byte[] {5});
+		MWZooKeeperTxn createTxn = leaderState.processWriteRequest(createRequest, 1);
+		leaderState.applyTxn(createTxn, 1);
+
+		MWZooKeeperImpl follower1State = newImpl();
+		follower1State.applyTxn(copy(createTxn), 1);
+
+		MWZooKeeperRequest setRequest2 = new MWZooKeeperRequest(MWZooKeeperOperation.SET_DATA, nodePath);
+		setRequest2.setVersion(0);
+		setRequest2.setData(new byte[] {15});
+		MWZooKeeperTxn setTxn2 = leaderState.processWriteRequest(setRequest2, 2);
+
+		MWZooKeeperRequest setRequest3 = new MWZooKeeperRequest(MWZooKeeperOperation.SET_DATA, nodePath);
+		setRequest3.setVersion(1);
+		setRequest3.setData(new byte[] {25});
+		MWZooKeeperTxn setTxn3 = leaderState.processWriteRequest(setRequest3, 3);
+
+		leaderState.applyTxn(setTxn2, 2);
+		leaderState.applyTxn(setTxn3, 3);
+
+		MWZooKeeperResponse readResult = follower1State.processReadRequest(
+				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, nodePath));
+		assertNoException(readResult, "Follower1 must read original version");
+		checkData(nodePath, follower1State, (byte) 5);
+		try {
+			assertTrue(readResult.getStat().getVersion() == 0, "Version must be 0");
+		} catch (MWZooKeeperException e) {
+			throw new AssertionError("Failed to get stat");
+		}
+
+		MWZooKeeperImpl follower2State = newImpl();
+		follower2State.applyTxn(copy(createTxn), 1);
+		MWZooKeeperResponse apply3Response = follower2State.applyTxn(copy(setTxn3), 3);
+		assertTrue(isResultException(apply3Response), "Out-of-order apply must fail");
+		checkData(nodePath, follower2State, (byte) 5);
+
+		follower2State.applyTxn(copy(setTxn2), 2);
+		readResult = follower2State.processReadRequest(
+				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, nodePath));
+		assertNoException(readResult, "Follower2 must read after applying txn2");
+		checkData(nodePath, follower2State, (byte) 15);
+		try {
+			assertTrue(readResult.getStat().getVersion() == 1, "Version must be 1");
+		} catch (MWZooKeeperException e) {
+			throw new AssertionError("Failed to get stat");
+		}
+
+		follower1State.applyTxn(copy(setTxn2), 2);
+		follower1State.applyTxn(copy(setTxn3), 3);
+		readResult = follower1State.processReadRequest(
+				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, nodePath));
+		assertNoException(readResult, "Follower1 must read after both applies");
+		checkData(nodePath, follower1State, (byte) 25);
+		try {
+			assertTrue(readResult.getStat().getVersion() == 1, "Version must be 1");
+		} catch (MWZooKeeperException e) {
+			throw new AssertionError("Failed to get stat");
+		}
+
+		MWZooKeeperRequest deleteRequest4 = new MWZooKeeperRequest(MWZooKeeperOperation.DELETE, nodePath);
+		deleteRequest4.setVersion(1);
+		MWZooKeeperTxn deleteTxn4 = leaderState.processWriteRequest(deleteRequest4, 4);
+
+		MWZooKeeperRequest deleteRequest5 = new MWZooKeeperRequest(MWZooKeeperOperation.DELETE, nodePath);
+		deleteRequest5.setVersion(1);
+		MWZooKeeperTxn deleteTxn5 = leaderState.processWriteRequest(deleteRequest5, 5);
+
+		leaderState.applyTxn(deleteTxn4, 4);
+		leaderState.applyTxn(deleteTxn5, 5);
+
+		follower1State.applyTxn(copy(deleteTxn4), 4);
+		readResult = follower1State.processReadRequest(
+				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, nodePath));
+		assertTrue(isResultException(readResult), "Node must be deleted");
+
+		MWZooKeeperResponse apply5Response = follower1State.applyTxn(copy(deleteTxn5), 5);
+		assertTrue(isResultException(apply5Response), "Second delete must fail");
+		readResult = follower1State.processReadRequest(
+				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, nodePath));
+		assertTrue(isResultException(readResult), "Node must still be deleted");
+
+		follower2State.applyTxn(copy(setTxn3), 3);
+		follower2State.applyTxn(copy(deleteTxn4), 4);
+		follower2State.applyTxn(copy(deleteTxn5), 5);
+		readResult = follower2State.processReadRequest(
+				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, nodePath));
+		assertTrue(isResultException(readResult), "Follower2 node must be deleted");
 	}
 
 

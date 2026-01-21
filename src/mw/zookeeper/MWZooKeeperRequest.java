@@ -13,7 +13,8 @@ public class MWZooKeeperRequest implements Serializable {
 	private int version;
 	private byte[] data;
 	private boolean ephemeral;
-	
+	public long requestId = -1;
+
 	
 	public MWZooKeeperRequest(MWZooKeeperOperation operation, String path) {
 		this.operation = operation;
