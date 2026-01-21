@@ -47,14 +47,20 @@ public class MWZooKeeperServer {
     private static @NonNull Properties getZabProperties(int port) throws IOException {
         Properties zabProperties = new Properties();
         zabProperties.setProperty("myid", String.valueOf(port));
-        zabProperties.setProperty("peer" + port, "localhost:" + (port + 3));
 
-        try (BufferedReader br = new BufferedReader(new FileReader("src/mw/zookeeper/replicas.txt"))) {
+        try (BufferedReader br = new BufferedReader(new FileReader("mw/zookeeper/replicas_address.txt"))) {
             String line;
             while ((line = br.readLine()) != null) {
-                int peerPort = Integer.parseInt(line.trim());
-                if (peerPort != port) {
-                    zabProperties.setProperty("peer" + peerPort, "localhost:" + (peerPort + 3));
+                line = line.trim();
+                if (!line.isEmpty()) {
+                    String[] parts = line.split(":");
+                    String host = parts[0];
+                    int peerPort = Integer.parseInt(parts[1]);
+                    if(peerPort == port){
+                        host = "localhost";
+                    }
+                    int zabPort = peerPort + 3;
+                    zabProperties.setProperty("peer" + peerPort, host + ":" + zabPort);
                 }
             }
         }

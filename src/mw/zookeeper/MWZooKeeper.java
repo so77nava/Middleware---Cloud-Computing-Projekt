@@ -19,7 +19,7 @@ import java.util.Random;
  */
 public class MWZooKeeper {
 
-	private static List<Integer> replicaPorts = new ArrayList<>();
+	private static List<String> replicaAddresses = new ArrayList<>();
 	private static Random random = new Random();
 
 	public static void main(String[] args) {
@@ -86,22 +86,22 @@ public class MWZooKeeper {
 	}
 
 	private static void loadReplicaPorts() {
-		try (BufferedReader br = new BufferedReader(new FileReader("mw/zookeeper/replicas.txt"))) {
+		try (BufferedReader br = new BufferedReader(new FileReader("mw/zookeeper/replicas_address.txt"))) {
 			String line;
 			while ((line = br.readLine()) != null) {
 				line = line.trim();
 				if (!line.isEmpty()) {
-					replicaPorts.add(Integer.parseInt(line));
+					replicaAddresses.add(line);
 				}
 			}
 		} catch (IOException e) {
-			System.err.println("Warning: Could not load replicas.txt, using default port 12345");
-			replicaPorts.add(12345);
+			System.err.println("Warning: Could not load replicas_address.txt, using default localhost:12345");
+			replicaAddresses.add("localhost:12345");
 		}
 	}
 
-	private static int getRandomPort() {
-		return replicaPorts.get(random.nextInt(replicaPorts.size()));
+	private static String getRandomAddress() {
+		return replicaAddresses.get(random.nextInt(replicaAddresses.size()));
 	}
 
 	private static void runBenchmark(MWZooKeeper zk, int n) {
@@ -179,8 +179,11 @@ public class MWZooKeeper {
 			} catch (IOException ignored) {
 			}
 		}
-		int port = getRandomPort();
-		zk.openConnection("localhost", port);
+		String address = getRandomAddress();
+		String[] parts = address.split(":");
+		String host = parts[0];
+		int port = Integer.parseInt(parts[1]);
+		zk.openConnection(host, port);
 	}
 
 	private static void printHelp() {
