@@ -205,6 +205,7 @@ public class MWZooKeeperImpl {
 					removeTxnFromActualState(txn);
 					return response;
 				}
+
 				confirmedState.put(txn.path, txn.nodeData);
 				removeTxnFromActualState(txn);
 				response.setData(txn.nodeData.data());
@@ -242,6 +243,7 @@ public class MWZooKeeperImpl {
 	private MWZooKeeperTxn getTxn(MWZooKeeperRequest request ,  long zxid){
 		long requestVersion = request.getVersion();
 		int nextVersion;
+		boolean isEphemeral;
 		if(request.getOperation() == MWZooKeeperOperation.DELETE_EPHEMERAL){
 			NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0,
 					Instant.now().toEpochMilli(),zxid),request.getEphemeral(),request.getEphemeralId());
@@ -251,13 +253,16 @@ public class MWZooKeeperImpl {
 		}
 		if(actualState.containsKey(request.getPath())){
 			nextVersion = actualState.get(request.getPath()).get(0).nodeData.stats.getVersion();
+			isEphemeral = actualState.get(request.getPath()).get(0).nodeData.ephemeral();
+
 		} else {
 			nextVersion = confirmedState.get(request.getPath()).stats().getVersion() + 1;
+			isEphemeral = confirmedState.get(request.getPath()).ephemeral();
 			List<MWZooKeeperTxn> txnList = new ArrayList<>();
 			actualState.put(request.getPath(), txnList);
 		}
 		NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(nextVersion,
-				Instant.now().toEpochMilli(),zxid),request.getEphemeral(),request.getEphemeralId());
+				Instant.now().toEpochMilli(),zxid),isEphemeral,request.getEphemeralId());
 		MWZooKeeperTxn transaction = new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid,requestVersion,true);
 		actualState.get(request.getPath()).add(transaction);
 		return transaction;
