@@ -21,13 +21,19 @@ public class MWZooKeeper {
 
 	private static List<String> replicaAddresses = new ArrayList<>();
 	private static Random random = new Random();
+	private static boolean persistentConnection = true;
 
 	public static void main(String[] args) {
+		if (args.length > 0) {
+			persistentConnection = Boolean.parseBoolean(args[0]);
+		}
+
 		loadReplicaPorts();
 
 		MWZooKeeper zk = new MWZooKeeper();
 
 		System.out.println("ZooKeeper Shell - Type 'help' for commands, 'exit' to quit");
+		System.out.println("Persistent Connection: " + persistentConnection);
 
 		java.util.Scanner scanner = new java.util.Scanner(System.in);
 
@@ -114,7 +120,7 @@ public class MWZooKeeper {
 		System.out.println("Running benchmark with " + n + " operations...");
 
 		try {
-			connectToRandomReplica(zk);
+			connectToReplica(zk);
 			String createPath = zk.create(basePath, "initial".getBytes(StandardCharsets.UTF_8), false);
 			System.out.println("Created benchmark path: " + createPath);
 		} catch (Exception e) {
@@ -124,7 +130,7 @@ public class MWZooKeeper {
 
 		for (int i = 0; i < n; i++) {
 			try {
-				connectToRandomReplica(zk);
+				connectToReplica(zk);
 				long start = System.nanoTime();
 				String data = "data_" + i;
 				zk.setData(basePath, data.getBytes(StandardCharsets.UTF_8), -1);
@@ -136,7 +142,7 @@ public class MWZooKeeper {
 			}
 
 			try {
-				connectToRandomReplica(zk);
+				connectToReplica(zk);
 				long start = System.nanoTime();
 				MWZooKeeperStat stat = new MWZooKeeperStat();
 				zk.getData(basePath, stat);
@@ -149,7 +155,7 @@ public class MWZooKeeper {
 
 			if (i % 2 == 0 && i < n / 2) {
 				try {
-					connectToRandomReplica(zk);
+					connectToReplica(zk);
 					String subPath = basePath + "/node_" + i;
 					long start = System.nanoTime();
 					zk.create(subPath, ("sub_" + i).getBytes(StandardCharsets.UTF_8), false);
@@ -172,13 +178,18 @@ public class MWZooKeeper {
 		System.out.println("Successful writes: " + successfulWrites);
 	}
 
-	private static void connectToRandomReplica(MWZooKeeper zk) throws IOException {
-		if (zk.socket != null && !zk.socket.isClosed()) {
+	private static void connectToReplica(MWZooKeeper zk) throws IOException {
+		if (persistentConnection && zk.socket != null && !zk.socket.isClosed()) {
+			return;
+		}
+
+		if (!persistentConnection && zk.socket != null && !zk.socket.isClosed()) {
 			try {
 				zk.closeConnection();
 			} catch (IOException ignored) {
 			}
 		}
+
 		String address = getRandomAddress();
 		String[] parts = address.split(":");
 		String host = parts[0];
@@ -227,7 +238,7 @@ public class MWZooKeeper {
 		String command = args[0].toLowerCase();
 
 		try {
-			connectToRandomReplica(zk);
+			connectToReplica(zk);
 		} catch (IOException e) {
 			throw new MWZooKeeperException("Failed to connect to replica: " + e.getMessage());
 		}

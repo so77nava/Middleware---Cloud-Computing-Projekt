@@ -1,3 +1,3 @@
-12345
-12346
-12347
+cip5a0.cip.cs.fau.de:12345
+cip1a0.cip.cs.fau.de:12346
+cip4e0.cip.cs.fau.de:12347

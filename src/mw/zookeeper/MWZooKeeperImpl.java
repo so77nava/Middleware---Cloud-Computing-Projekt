@@ -2,15 +2,12 @@ package mw.zookeeper;
 
 import java.io.Serializable;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-
+import java.util.*;
 
 
 public class MWZooKeeperImpl {
 
-	public record NodeData(byte[] data , MWZooKeeperStat stats) implements Serializable {
+	public record NodeData(byte[] data , MWZooKeeperStat stats, boolean ephemeral, UUID clientId) implements Serializable {
 
 	}
 
@@ -22,6 +19,12 @@ public class MWZooKeeperImpl {
 		NodeData nodeData = confirmedState.get(path);
 		MWZooKeeperResponse response = new MWZooKeeperResponse();
 		if(nodeData == null){
+			response.setException(new MWZooKeeperException("Path " + request.getPath() + " doesn't exists" +
+					request.getVersion()));
+			return response;
+		}
+		if(ongoingEphemeralCleanup(request)){ //TODO For read operations too ??
+			System.err.println("Ongoing ephemeral cleanup for  " + request.getPath());
 			response.setException(new MWZooKeeperException("Path " + request.getPath() + " doesn't exists" +
 					request.getVersion()));
 			return response;
@@ -48,35 +51,75 @@ public class MWZooKeeperImpl {
 				return handleDelete(request,zxid);
 			case SET_DATA:
 				return handleOverwrite(request,zxid);
+			case DELETE_EPHEMERAL:
+				return handleDeleteEphemeral(request,zxid);
 			default:
 				System.err.println("Unknown write request " + request.getOperation());
 		}
 		return null;
 	}
 
+	private MWZooKeeperTxn handleDeleteEphemeral(MWZooKeeperRequest request, long zxid) {
+		return getTxn(request,zxid);
+	}
+
 	private MWZooKeeperTxn handleCreate(MWZooKeeperRequest request , long zxid){
 		if(confirmedState.containsKey(request.getPath()) || actualState.containsKey(request.getPath())){
 			System.err.println("Path " + request.getPath() + " already exists");
-			NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0, Instant.now().toEpochMilli(),zxid));
+			NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0,
+					Instant.now().toEpochMilli(),zxid),false,null
+			);
 			return new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid,0,false);
 		}
-		NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0, Instant.now().toEpochMilli(),zxid));
+		if(request.getEphemeral() && !isValidEphemeralRequest(request)){
+			System.err.println("Ephemeral path " + request.getPath() + " should be a leaf node");
+			NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0,
+					Instant.now().toEpochMilli(),zxid),false,null);
+			return new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid,0,false);
+		}
+		if(ongoingEphemeralCleanup(request)){
+			System.err.println("Ongoing ephemeral cleanup for  " + request.getPath());
+			NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0,
+					Instant.now().toEpochMilli(),zxid),false,null);
+			return new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid,0,false);
+		}
+
+		if(parentIsEphemeralNode(request)){
+			System.err.println("Ephemeral node should be a leaf for " + request.getPath());
+			NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0,
+					Instant.now().toEpochMilli(),zxid),false,null);
+			return new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid,0,false);
+		}
+		NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0,
+				Instant.now().toEpochMilli(),zxid),request.getEphemeral(),request.getEphemeralId());
 		MWZooKeeperTxn transaction =  new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid,0,true);
 		List<MWZooKeeperTxn> txnList = new ArrayList<>();
 		txnList.add(transaction);
 		actualState.put(request.getPath(),txnList);
 		return transaction;
 	}
+	private boolean ongoingEphemeralCleanup(MWZooKeeperRequest request){
+		List<MWZooKeeperTxn> txnList = actualState.get(request.getPath());
+		return txnList != null && !txnList.isEmpty() && txnList.get(txnList.size()-1).operation == MWZooKeeperOperation.DELETE_EPHEMERAL;
+    }
 
 	private MWZooKeeperTxn handleDelete(MWZooKeeperRequest request , long zxid ){
 		if(!confirmedState.containsKey(request.getPath()) && !actualState.containsKey(request.getPath())){
 			System.err.println("Path " + request.getPath() + " doesn't exists");
-			NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0, Instant.now().toEpochMilli(),zxid));
+			NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0,
+					Instant.now().toEpochMilli(),zxid),false,null);
 			return new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid,request.getVersion(),false);
 		}
 		if(!isCorrectVersion(request)){
-			NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0, Instant.now().toEpochMilli(),zxid));
+			NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0,
+					Instant.now().toEpochMilli(),zxid),false,null);
 			return new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid,request.getVersion(),false);
+		}
+		if(ongoingEphemeralCleanup(request)){
+			System.err.println("Ongoing ephemeral cleanup for  " + request.getPath());
+			NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0,
+					Instant.now().toEpochMilli(),zxid),false,null);
+			return new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid,0,false);
 		}
 		return getTxn(request,zxid);
 	}
@@ -84,12 +127,20 @@ public class MWZooKeeperImpl {
 	private MWZooKeeperTxn handleOverwrite(MWZooKeeperRequest request , long zxid){
 		if(!confirmedState.containsKey(request.getPath()) ){
 			System.err.println("Path " + request.getPath() + " doesn't exists");
-			NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0, Instant.now().toEpochMilli(),zxid));
+			NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0,
+					Instant.now().toEpochMilli(),zxid),false,null);
 			return new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid,request.getVersion(),false);
 		}
 		if(!isCorrectVersion(request)){
-			NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0, Instant.now().toEpochMilli(),zxid));
+			NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0,
+					Instant.now().toEpochMilli(),zxid),false,null);
 			return new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid,request.getVersion(),false);
+		}
+		if(ongoingEphemeralCleanup(request)){
+			System.err.println("Ongoing ephemeral cleanup for  " + request.getPath());
+			NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0,
+					Instant.now().toEpochMilli(),zxid),false,null);
+			return new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid,0,false);
 		}
 		return getTxn(request,zxid);
 	}
@@ -129,6 +180,20 @@ public class MWZooKeeperImpl {
 				removeTxnFromActualState(txn);
 				break;
 
+			case DELETE_EPHEMERAL:
+				UUID clientId = txn.nodeData.clientId;
+				List<String> keysToRemove = new ArrayList<>();
+				for(String kv : confirmedState.keySet()){
+					NodeData nodeData = confirmedState.get(kv);
+					if(nodeData.clientId() != null && nodeData.clientId().equals(clientId) && nodeData.ephemeral()){
+						keysToRemove.add(kv);
+					}
+				}
+				for(String key : keysToRemove){
+					confirmedState.remove(key);
+				}
+				removeTxnFromActualState(txn);
+				break;
 			case SET_DATA:
 				if(!confirmedState.containsKey(txn.path)){
 					response.setException(new MWZooKeeperException("Path doesn't exist"));
@@ -156,7 +221,7 @@ public class MWZooKeeperImpl {
 	private void removeTxnFromActualState(MWZooKeeperTxn txn){
 		List<MWZooKeeperTxn> txnList = actualState.get(txn.path);
 		if(txnList != null){
-			txnList.remove(txn);
+            txnList.removeIf(tx -> txn.txid == tx.txid);
 			if(txnList.isEmpty()){
 				actualState.remove(txn.path);
 			}
@@ -177,6 +242,13 @@ public class MWZooKeeperImpl {
 	private MWZooKeeperTxn getTxn(MWZooKeeperRequest request ,  long zxid){
 		long requestVersion = request.getVersion();
 		int nextVersion;
+		if(request.getOperation() == MWZooKeeperOperation.DELETE_EPHEMERAL){
+			NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(0,
+					Instant.now().toEpochMilli(),zxid),request.getEphemeral(),request.getEphemeralId());
+			MWZooKeeperTxn transaction = new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid,requestVersion,true);
+			actualState.put(request.getPath(),new ArrayList<>(){{add(transaction);}});
+			return transaction;
+		}
 		if(actualState.containsKey(request.getPath())){
 			nextVersion = actualState.get(request.getPath()).get(0).nodeData.stats.getVersion();
 		} else {
@@ -184,10 +256,35 @@ public class MWZooKeeperImpl {
 			List<MWZooKeeperTxn> txnList = new ArrayList<>();
 			actualState.put(request.getPath(), txnList);
 		}
-		NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(nextVersion, Instant.now().toEpochMilli(),zxid));
+		NodeData pathData = new NodeData(request.getData(),new MWZooKeeperStat(nextVersion,
+				Instant.now().toEpochMilli(),zxid),request.getEphemeral(),request.getEphemeralId());
 		MWZooKeeperTxn transaction = new MWZooKeeperTxn(request.getPath(),request.getOperation(),pathData,zxid,requestVersion,true);
 		actualState.get(request.getPath()).add(transaction);
 		return transaction;
 	}
 
+	private boolean isValidEphemeralRequest(MWZooKeeperRequest request){
+		return !request.getPath().endsWith("/");
+	}
+
+	private boolean parentIsEphemeralNode(MWZooKeeperRequest request){
+		int lastPath = request.getPath().lastIndexOf("/");
+		if(lastPath == -1 || lastPath == 0){
+			return false;
+		}
+		String parent =  request.getPath().substring(0, lastPath);
+		NodeData confirmedNode = confirmedState.get(parent);
+		if(confirmedNode != null && confirmedNode.ephemeral()){
+			return true;
+		}
+		List<MWZooKeeperTxn> pendingTxns = actualState.get(parent);
+		if(pendingTxns != null && !pendingTxns.isEmpty()){
+			for(MWZooKeeperTxn txn : pendingTxns){
+				if(txn.nodeData.ephemeral() && txn.operation == MWZooKeeperOperation.CREATE){
+					return true;
+				}
+			}
+		}
+		return false;
+	}
 }

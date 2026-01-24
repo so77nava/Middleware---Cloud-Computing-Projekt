@@ -9,10 +9,8 @@ import java.io.*;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.Properties;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
+import java.util.UUID;
+import java.util.concurrent.*;
 
 import static java.lang.System.exit;
 
@@ -77,6 +75,7 @@ public class MWZooKeeperServer {
             case CREATE:
             case DELETE:
             case SET_DATA:
+            case DELETE_EPHEMERAL:
                 long zxid = zab.createZXID();
                 log.info("[LEADER] Created ZXID {} for forwarded request - Operation: {}, Path: {}",
                         zxid, request.getOperation(), request.getPath());
@@ -98,14 +97,15 @@ public class MWZooKeeperServer {
     }
 
     private static void handleClient(Socket client) {
+        UUID clientId = UUID.randomUUID();
         try (Socket socket = client) {
             socket.setTcpNoDelay(true);
             ObjectInputStream inputStream = new ObjectInputStream(socket.getInputStream());
             ObjectOutputStream outputStream = new ObjectOutputStream(socket.getOutputStream());
             log.info("Client connected from {}", socket.getRemoteSocketAddress());
-
             while (!Thread.currentThread().isInterrupted()) {
                 MWZooKeeperRequest request = (MWZooKeeperRequest) inputStream.readObject();
+                request.setEphemeralId(clientId);
                 log.info("[{}] Received client request - Operation: {}, Path: {}",
                         status, request.getOperation(), request.getPath());
 
@@ -117,7 +117,6 @@ public class MWZooKeeperServer {
                         MWZooKeeperTxn transaction;
                         MWZooKeeperResponse writeResponse = null;
                         CompletableFuture<MWZooKeeperResponse> future = new CompletableFuture<>();
-
                         if(status == ZabStatus.LEADING){
                             log.info("[LEADER] Processing write request locally - Operation: {}, Path: {}",
                                     request.getOperation(), request.getPath());
@@ -159,21 +158,19 @@ public class MWZooKeeperServer {
 
                         if(writeResponse != null){
                             outputStream.writeObject(writeResponse);
-                            log.info("[{}] Sent write response to client - Operation: {}, Path: {}",
-                                    status, request.getOperation(), request.getPath());
                         }else{
                             writeResponse = new MWZooKeeperResponse();
                             writeResponse.setException(new MWZooKeeperException("Operation " + request.getOperation() + " timed out"));
                             outputStream.writeObject(writeResponse);
-                            log.error("[{}] Sent timeout error to client - Operation: {}, Path: {}",
-                                    status, request.getOperation(), request.getPath());
                         }
+                        log.error("[{}] Sent timeout error to client - Operation: {}, Path: {}",
+                                status, request.getOperation(), request.getPath());
                         outputStream.flush();
                         break;
                     case GET_DATA:
                         log.info("[{}] Processing read request - Path: {}", status, request.getPath());
                         MWZooKeeperResponse response = zookeeperService.processReadRequest(request);
-                        boolean readSuccess = false;
+                        boolean readSuccess;
                         try {
                             response.getData();
                             readSuccess = true;
@@ -191,7 +188,11 @@ public class MWZooKeeperServer {
                                 status, request.getOperation(), request.getPath());
                 }
             }
-        } catch (Exception e) {
+        }catch(EOFException e){
+            log.info("{} disconnected", client.getInetAddress().getHostName());
+            triggerEphemeralCleanup(clientId);
+        }
+        catch (Exception e) {
             log.error("Error handling client connection: ", e);
         }
     }
@@ -224,6 +225,43 @@ public class MWZooKeeperServer {
             log.info("[{}] Completed pending future for ID {} (ZXID: {})", status, pendingId, zxid);
         } else {
             log.debug("[{}] No pending future found for ID {} (ZXID: {})", status, pendingId, zxid);
+        }
+    }
+
+    private static void triggerEphemeralCleanup(UUID clientId){
+        long zxid;
+        MWZooKeeperTxn transaction;
+        CompletableFuture<MWZooKeeperResponse> future = new CompletableFuture<>();
+        MWZooKeeperRequest request = new MWZooKeeperRequest(MWZooKeeperOperation.DELETE_EPHEMERAL, clientId.toString());
+        request.setEphemeralId(clientId);
+        request.setEphemeral(true);
+        request.setVersion(-1);
+        request.setData(null);
+        if(status == ZabStatus.LEADING){
+            log.info("[LEADER] Processing ephemeral cleanup for node {}",clientId);
+            zxid = zab.createZXID();
+            log.info("[LEADER] Created ZXID for ephemeral cleanup for node: {}",clientId);
+            transaction = zookeeperService.processWriteRequest(request, zxid);
+            pendingTransactions.put(zxid, future);
+            log.info("[LEADER] Proposing transaction with ZXID {} to cluster", zxid);
+            zab.proposeTxn(transaction, zxid);
+        } else {
+            log.info("[FOLLOWER] Forwarding ephemeral cleanup request for node {} to leader",clientId);
+            long requestId = System.nanoTime();
+            pendingTransactions.put(requestId, future);
+            request.requestId = requestId;
+            zab.forwardRequest(request);
+        }
+
+        log.info("[{}] Waiting for ephemeral cleanup response for node {}",
+                status,clientId);
+        try{
+            future.get(60, TimeUnit.SECONDS);
+            log.info("[{}] Received response for ephemeral cleanup for node {}",
+                    status, clientId);
+        }catch(TimeoutException | InterruptedException | ExecutionException ignored){
+            log.error("[{}] Response for ephemeral cleanup for node {} timed out",
+                    status, clientId);
         }
     }
 

@@ -1,6 +1,7 @@
 package mw.zookeeper;
 
 import java.io.*;
+import java.util.UUID;
 
 public class MWZooKeeperImplTest {
 
@@ -25,6 +26,10 @@ public class MWZooKeeperImplTest {
 		test.testMultiplePendingTransactionsSameVersion();
 		System.out.println("testOutOfOrderApplyWithMultiplePending: Test out-of-order apply with multiple pending transactions");
 		test.testOutOfOrderApplyWithMultiplePending();
+		System.out.println("testEphemeralNodeCreationAndValidation: Test ephemeral nodes must be leaf nodes");
+		test.testEphemeralNodeCreationAndValidation();
+		System.out.println("testEphemeralNodeAtomicDeletion: Test atomic deletion of ephemeral nodes blocks other operations");
+		test.testEphemeralNodeAtomicDeletion();
 		System.out.println("SUCCESS: Tests completed successfully");
 	}
 
@@ -481,6 +486,139 @@ public class MWZooKeeperImplTest {
 		readResult = follower2State.processReadRequest(
 				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, nodePath));
 		assertTrue(isResultException(readResult), "Follower2 node must be deleted");
+	}
+
+	void testEphemeralNodeCreationAndValidation() {
+		// Leader: process(create(a,ephemeral=true))=1 (path ends with "/")
+		// Leader: apply(1) -> err (ephemeral nodes must be leaf nodes)
+		// Leader: process(create(b,ephemeral=true))=2 (valid leaf path)
+		// Leader: apply(2) -> ok
+		// Follower: apply(2), read(b) -> ok
+		// Leader: process(create(b/child))=3 (trying to create child under ephemeral)
+		// Leader: apply(3) -> err (ephemeral nodes cannot have children)
+		// Follower: apply(3) -> err (ephemeral nodes cannot have children)
+
+		String invalidEphemeralPath = "/ephemeralDir/";
+		String validEphemeralPath = "/ephemeralLeaf";
+		UUID clientId = UUID.randomUUID();
+
+		MWZooKeeperImpl leaderState = newImpl();
+
+		MWZooKeeperRequest invalidCreateRequest = new MWZooKeeperRequest(MWZooKeeperOperation.CREATE, invalidEphemeralPath);
+		invalidCreateRequest.setData(new byte[] {1});
+		invalidCreateRequest.setEphemeral(true);
+		invalidCreateRequest.setEphemeralId(clientId);
+		MWZooKeeperTxn invalidTxn = leaderState.processWriteRequest(invalidCreateRequest, 1);
+
+		MWZooKeeperResponse invalidApplyResponse = leaderState.applyTxn(invalidTxn, 1);
+		assertTrue(isResultException(invalidApplyResponse), "Ephemeral node with path ending in '/' must fail");
+
+		MWZooKeeperRequest validCreateRequest = new MWZooKeeperRequest(MWZooKeeperOperation.CREATE, validEphemeralPath);
+		validCreateRequest.setData(new byte[] {2});
+		validCreateRequest.setEphemeral(true);
+		validCreateRequest.setEphemeralId(clientId);
+		MWZooKeeperTxn validTxn = leaderState.processWriteRequest(validCreateRequest, 2);
+
+		MWZooKeeperResponse validApplyResponse = leaderState.applyTxn(validTxn, 2);
+		assertNoException(validApplyResponse, "Valid ephemeral leaf node must succeed");
+
+		MWZooKeeperResponse readResult = leaderState.processReadRequest(
+				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, validEphemeralPath));
+		assertNoException(readResult, "Ephemeral node must be readable");
+		checkData(validEphemeralPath, leaderState, (byte) 2);
+
+		MWZooKeeperImpl followerState = newImpl();
+		followerState.applyTxn(copy(validTxn), 2);
+		readResult = followerState.processReadRequest(
+				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, validEphemeralPath));
+		assertNoException(readResult, "Follower must read ephemeral node");
+		checkData(validEphemeralPath, followerState, (byte) 2);
+
+		String childPath = validEphemeralPath + "/child";
+		MWZooKeeperRequest childCreateRequest = new MWZooKeeperRequest(MWZooKeeperOperation.CREATE, childPath);
+		childCreateRequest.setData(new byte[] {3});
+		MWZooKeeperTxn childTxn = leaderState.processWriteRequest(childCreateRequest, 3);
+
+		MWZooKeeperResponse childApplyResponse = leaderState.applyTxn(childTxn, 3);
+		assertTrue(isResultException(childApplyResponse), "Creating child under ephemeral node must fail");
+
+		readResult = leaderState.processReadRequest(
+				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, childPath));
+		assertTrue(isResultException(readResult), "Child node must not exist");
+
+		MWZooKeeperResponse followerChildApplyResponse = followerState.applyTxn(copy(childTxn), 3);
+		assertTrue(isResultException(followerChildApplyResponse), "Follower: Creating child under ephemeral node must fail");
+
+		readResult = followerState.processReadRequest(
+				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, childPath));
+		assertTrue(isResultException(readResult), "Follower: Child node must not exist");
+	}
+
+	void testEphemeralNodeAtomicDeletion() {
+		// Leader: process(create(a,ephemeral=true))=1, apply(1)
+		// Leader: process(DELETE_EPHEMERAL(a))=2 (ephemeral cleanup initiated)
+		// Leader: process(set(a))=3 (attempt to modify during cleanup)
+		// Leader: apply(3) -> err (operations blocked during ephemeral cleanup)
+		// Leader: process(create(a))=4 (attempt to recreate during cleanup)
+		// Leader: apply(4) -> err (operations blocked during ephemeral cleanup)
+		// Leader: process(get(a))=5 (attempt to read during cleanup)
+		// Leader: read(a) -> err (operations blocked during ephemeral cleanup)
+		// Leader: apply(2) (cleanup completed)
+		// Leader: read(a) -> err (node deleted)
+		// Follower: apply(1), apply(2), apply(3), read(a) -> err
+
+		String ephemeralPath = "/ephemeralNode";
+		UUID clientId = UUID.randomUUID();
+
+		MWZooKeeperImpl leaderState = newImpl();
+		MWZooKeeperRequest createRequest = new MWZooKeeperRequest(MWZooKeeperOperation.CREATE, ephemeralPath);
+		createRequest.setData(new byte[] {10});
+		createRequest.setEphemeral(true);
+		createRequest.setEphemeralId(clientId);
+		MWZooKeeperTxn createTxn = leaderState.processWriteRequest(createRequest, 1);
+		leaderState.applyTxn(createTxn, 1);
+
+		MWZooKeeperResponse readResult = leaderState.processReadRequest(
+				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, ephemeralPath));
+		assertNoException(readResult, "Ephemeral node must be readable before cleanup");
+		checkData(ephemeralPath, leaderState, (byte) 10);
+
+		MWZooKeeperRequest deleteEphemeralRequest = new MWZooKeeperRequest(MWZooKeeperOperation.DELETE_EPHEMERAL, ephemeralPath);
+		deleteEphemeralRequest.setEphemeralId(clientId);
+		MWZooKeeperTxn deleteEphemeralTxn = leaderState.processWriteRequest(deleteEphemeralRequest, 2);
+
+		MWZooKeeperRequest setRequest = new MWZooKeeperRequest(MWZooKeeperOperation.SET_DATA, ephemeralPath);
+		setRequest.setData(new byte[] {20});
+		MWZooKeeperTxn setTxn = leaderState.processWriteRequest(setRequest, 3);
+
+		MWZooKeeperResponse setApplyResponse = leaderState.applyTxn(setTxn, 3);
+		assertTrue(isResultException(setApplyResponse), "Set during ephemeral cleanup must fail");
+
+		MWZooKeeperRequest recreateRequest = new MWZooKeeperRequest(MWZooKeeperOperation.CREATE, ephemeralPath);
+		recreateRequest.setData(new byte[] {30});
+		MWZooKeeperTxn recreateTxn = leaderState.processWriteRequest(recreateRequest, 4);
+
+		MWZooKeeperResponse recreateApplyResponse = leaderState.applyTxn(recreateTxn, 4);
+		assertTrue(isResultException(recreateApplyResponse), "Create during ephemeral cleanup must fail");
+
+		readResult = leaderState.processReadRequest(
+				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, ephemeralPath));
+		assertTrue(isResultException(readResult), "Read during ephemeral cleanup must fail");
+
+		MWZooKeeperResponse deleteApplyResponse = leaderState.applyTxn(deleteEphemeralTxn, 2);
+		assertNoException(deleteApplyResponse, "Ephemeral cleanup must succeed");
+
+		readResult = leaderState.processReadRequest(
+				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, ephemeralPath));
+		assertTrue(isResultException(readResult), "Node must be deleted after cleanup");
+
+		MWZooKeeperImpl followerState = newImpl();
+		followerState.applyTxn(copy(createTxn), 1);
+		followerState.applyTxn(copy(deleteEphemeralTxn), 2);
+		followerState.applyTxn(copy(setTxn), 3);
+		readResult = followerState.processReadRequest(
+				new MWZooKeeperRequest(MWZooKeeperOperation.GET_DATA, ephemeralPath));
+		assertTrue(isResultException(readResult), "Follower node must be deleted after cleanup");
 	}
 
 

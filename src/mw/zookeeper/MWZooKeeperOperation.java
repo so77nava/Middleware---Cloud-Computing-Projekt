@@ -9,6 +9,7 @@ public enum MWZooKeeperOperation {
 	CREATE,
 	DELETE,
 	GET_DATA,
-	SET_DATA
+	SET_DATA,
+	DELETE_EPHEMERAL,
 
 }
