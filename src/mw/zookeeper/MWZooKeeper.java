@@ -197,6 +197,65 @@ public class MWZooKeeper {
 		zk.openConnection(host, port);
 	}
 
+	private void passiveReplication() throws IOException, MWZooKeeperException {
+		Socket[] sockets = new Socket[3];
+		ObjectOutputStream[] oss = new ObjectOutputStream[sockets.length];
+		ObjectInputStream[] iss = new ObjectInputStream[sockets.length];
+
+		for (int i = 0; i < 3; i++) {
+			String address = replicaAddresses.get(i);
+			String[] parts = address.split(":");
+			String host = parts[0];
+			int port = Integer.parseInt(parts[1]);
+			try { // open connections
+				sockets[i] = new Socket(host, port);
+				oss[i] = new ObjectOutputStream(sockets[i].getOutputStream());
+				iss[i] = new ObjectInputStream(sockets[i].getInputStream());
+			} catch (IOException e) {}
+		}
+
+		String path = "passiveReplication_"+System.currentTimeMillis();
+		int randomIndex = new Random().nextInt(3);
+		setSocket(sockets[randomIndex],iss[randomIndex],oss[randomIndex]);
+		int version = 0;
+		byte[] data = new byte[1];
+		new Random().nextBytes(data);
+		create(path,data,false);
+		System.out.printf("Data created on replica %s for value %d\n",socket.getInetAddress().getHostName(),data[0]);
+		while(true){
+			new Random().nextBytes(data);
+			setData(path,data,version++);
+			System.out.printf("Data set on replica %s for value %d\n",socket.getInetAddress().getHostName(),data[0]);
+			int secondIndex = (randomIndex + 1 )%3;
+			setSocket(sockets[secondIndex],iss[secondIndex],oss[secondIndex]); // contact second replica
+			byte[] received  = getData(path,new MWZooKeeperStat());
+			System.out.printf("For replica %s expected data %d , received data %d\n",socket.getInetAddress().getHostName()
+					,data[0],received[0]);
+			if(received[0] != data[0]){
+				break;
+			}
+
+			int thirdIndex = (randomIndex + 2)%3;
+			setSocket(sockets[thirdIndex],iss[thirdIndex],oss[thirdIndex]); // contact third replica
+			received  = getData(path,new MWZooKeeperStat());
+			System.out.printf("For replica %s expected data %d , received data %d\n",socket.getInetAddress().getHostName()
+					,data[0],received[0]);
+			if(received[0] != data[0]){
+				break;
+			}
+
+		}
+
+
+	}
+
+	private void setSocket(Socket socket,ObjectInputStream in,ObjectOutputStream out) throws IOException {
+		this.socket = socket;
+		this.socket.setTcpNoDelay(true);
+		this.socketInput = in;
+		this.socketOutput = out;
+	}
+
 	private static void printHelp() {
 		System.out.println("Available commands:");
 		System.out.println("  create <path> <data> [ephemeral]  - Create a node (ephemeral: true/false, default: false)");
@@ -204,8 +263,11 @@ public class MWZooKeeper {
 		System.out.println("  set <path> <data> [version]       - Set data on a node (version: default -1 for any version)");
 		System.out.println("  get <path>                        - Get data from a node");
 		System.out.println("  benchmark <n>                     - Run benchmark with n operations");
+		System.out.println("  pr                                - Test for passive replication");
 		System.out.println("  help                              - Show this help message");
 		System.out.println("  exit                              - Exit the shell");
+		System.out.println("                                    - Exit the shell");
+
 	}
 
 	private static String[] parseCommandLine(String line) {
@@ -291,6 +353,14 @@ public class MWZooKeeper {
 				System.out.println("SUCCESS: Data retrieved from path: " + path);
 				System.out.println("Data: " + dataStr);
 				System.out.println("Version: " + getStat.getVersion());
+				break;
+
+			case "pr":
+				try{
+					zk.passiveReplication();
+				}catch(Exception e){
+					e.printStackTrace();
+				}
 				break;
 
 			default:
